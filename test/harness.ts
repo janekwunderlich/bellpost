@@ -1,0 +1,51 @@
+import assert from "node:assert/strict"
+import { randomBytes } from "node:crypto"
+import { convertV4MiniflareOptions, Miniflare, type V4FetchHandler } from "miniflare"
+import { compatibilityFlags } from "../infra"
+
+type Options = { out?: V4FetchHandler; store?: string }
+
+export function runtime(secret: string | undefined, options: Options = {}) {
+  return new Miniflare(
+    convertV4MiniflareOptions({
+      host: "127.0.0.1",
+      cf: false,
+      modules: true,
+      scriptPath: ".cloudflare/output/v1/workers/default/bundle/index.js",
+      compatibilityDate: "2026-12-17",
+      compatibilityFlags,
+      durableObjects: { ROOM: { className: "Room", useSQLite: true } },
+      kvNamespaces: ["OAUTH_KV"],
+      bindings: secret ? { ADMIN_SECRET: secret } : {},
+      resourcePersistencePath: options.store,
+      outboundService:
+        options.out ??
+        (() => {
+          throw new Error("Unexpected external request")
+        }),
+    }),
+  )
+}
+
+export async function start(options: Options = {}) {
+  const secret = randomBytes(32).toString("hex")
+  const mf = runtime(secret, options)
+  const stop = () => mf.dispose()
+  try {
+    const { origin } = await mf.ready
+    const send = (path: string, body: unknown, cookie: string) =>
+      fetch(origin + path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", origin, cookie },
+        body: JSON.stringify(body),
+      })
+    const login = await send("/api/login", { secret }, "")
+    assert.equal(login.status, 200, await login.text())
+    const admin = login.headers.get("Set-Cookie")?.split(";")[0]
+    assert.ok(admin)
+    return { origin, admin, stop, post: (path: string, body: unknown) => send(path, body, admin) }
+  } catch (error) {
+    await stop()
+    throw error
+  }
+}

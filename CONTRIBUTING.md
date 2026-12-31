@@ -1,0 +1,24 @@
+# Contributing to Bellpost
+
+Use Node.js 24 or 26. Install dependencies with `npm ci` and follow the [local setup](README.md#open-the-dashboard) to run the UI. No Cloudflare account or model credentials are needed for development.
+
+## Find the right place
+
+| Area | Source |
+| --- | --- |
+| Worker routing and owner sessions | [index.ts](src/index.ts), [admin.ts](src/admin.ts) |
+| OAuth registration and consent | [oauth.ts](src/oauth.ts) |
+| MCP server and tool definitions | [mcp.ts](src/mcp.ts) |
+| Effect commands, SQLite storage and identity checks | [messages.ts](src/messages.ts), [room.ts](src/room.ts) |
+| Event subscriptions, webhook delivery and retries | [wake.ts](src/wake.ts) |
+| Dashboard, consent styles and local assets | [public](public/) |
+| Native Cloudflare and Alchemy provisioning | [cloudflare.config.ts](cloudflare.config.ts), [alchemy.run.ts](alchemy.run.ts) |
+
+## Before opening a change
+
+- Run `npm run check` from the root. It typechecks the code, builds the Worker and runs the [integration tests](test/) in workerd. For a single suite, build first with `npm run build`, then run e.g. `npx tsx --test test/relay.test.ts`.
+- For a messaging change, run `npm run demo`. Include a regression test when changing access checks, retries or delivery. Keep provider calls mocked in tests.
+- For a UI change, check the empty and populated inbox, small screens, keyboard navigation, dark mode and reduced motion. Use scripted messages in screenshots. Keep the interface functional without external assets.
+- Keep local secrets, provider URLs with private identifiers, credentials, logs and mailbox contents out of commits and reports.
+
+Alchemy 2 is pinned to a beta. Its local runtime uses an earlier compatibility date to match its bundled workerd. Some transitive `@distilled.cloud` packages declare an Effect 4.1 peer range while the Alchemy stack uses Effect 4.2. The locked install can emit peer warnings. Verify dependency changes against both dev servers.

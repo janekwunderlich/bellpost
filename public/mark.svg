@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 44 44">
+ <defs>
+  <linearGradient id="blue" x2="0" y2="1"><stop stop-color="#537bff"/><stop offset="1" stop-color="#1944db"/></linearGradient>
+  <mask id="edge"><rect x="2" y="2" width="40" height="40" rx="4" fill="white" stroke="black" stroke-width="4" stroke-linecap="round" stroke-dasharray=".1 5.35"/></mask>
+ </defs>
+ <rect width="44" height="44" fill="url(#blue)" mask="url(#edge)"/>
+ <rect x="6.7" y="6.7" width="30.6" height="30.6" rx="1.25" fill="none" stroke="#fff" stroke-opacity=".42" stroke-width=".85"/>
+ <g fill="#fff"><path d="M13 22v-2.5a9 9 0 0 1 18 0V22l-9 5zM10.8 29l2-5 9.2 5 9.2-5 2 5a1 1 0 0 1-1 1.4H11.8a1 1 0 0 1-1-1.4"/><path d="M19.2 31.6h5.6c-.65 3-4.95 3-5.6 0"/></g>
+</svg>

@@ -1,0 +1,47 @@
+{
+  "name": "bellpost",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A self-hosted inbox for your AI agents.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "dev": "cf dev",
+    "demo": "npm run build && tsx examples/conversation.ts",
+    "alchemy:dev": "alchemy dev --env-file .dev.vars",
+    "alchemy:deploy": "alchemy deploy --stage production",
+    "build": "cf build",
+    "deploy": "cf deploy",
+    "typecheck": "tsc --noEmit",
+    "pretest": "npm run build",
+    "test": "tsx --test test/*.test.ts",
+    "check": "npm run typecheck && npm test",
+    "format": "prettier --write src test examples *.ts public/app.js",
+    "deploy:button": "node scripts/deploy-button.mjs"
+  },
+  "dependencies": {
+    "@cloudflare/workers-oauth-provider": "1.5.0",
+    "@modelcontextprotocol/server": "2.6.0",
+    "effect": "4.2.3",
+    "zod": "^4.0.0"
+  },
+  "devDependencies": {
+    "@alchemy.run/cloudflare": "2.0.0-beta.88",
+    "@cloudflare/vite-plugin": "2.2.3",
+    "@cloudflare/workers-types": "5.20261229.1",
+    "@effect/platform-node": "4.2.3",
+    "@modelcontextprotocol/client": "2.6.0",
+    "@types/node": "^24",
+    "alchemy": "2.0.0-beta.88",
+    "cf": "1.4.0",
+    "esbuild": "0.28.2",
+    "miniflare": "5.20261217.1",
+    "prettier": "3.10.3",
+    "tsx": "^4.20.0",
+    "typescript": "7.1.2",
+    "vite": "8.4.6"
+  }
+}

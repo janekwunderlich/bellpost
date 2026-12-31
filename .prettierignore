@@ -1,0 +1,4 @@
+worker-env.d.ts
+package-lock.json
+.alchemy/
+.cloudflare/

@@ -1,0 +1,123 @@
+@font-face {
+  font-family: Inter;
+  src: url('/fonts/inter.woff2') format('woff2');
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+/* Bellpost's shared UI follows the Transitions.dev color and motion scales.
+   https://transitions.dev/detail.html?doc=introduction */
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#fdfdfd, #121212);
+  --surface: light-dark(white, #181818);
+  --stage: light-dark(#f9f9f9, #131313);
+  --chip: light-dark(#f4f4f4, #ffffff12);
+  --hover: light-dark(#eaeaea, #ffffff1c);
+  --text: light-dark(#0d0d0d, #fafafa);
+  --muted: light-dark(#6c6c6c, #ababab);
+  --line: light-dark(#00000012, #ffffff17);
+  --edge: light-dark(#00000024, #ffffff2b);
+  --focus: light-dark(#2f62e6, #8eb0ff);
+  --accent: light-dark(#2153cf, #8eb0ff);
+  --danger: light-dark(#b32424, #ff938a);
+  --duration-micro: 80ms;
+  --duration-quick: 150ms;
+  --duration-fast: 250ms;
+  --duration-medium: 350ms;
+  --duration-slow: 400ms;
+  --duration-stagger: 40ms;
+  --ease-smooth-out: cubic-bezier(.22, 1, .36, 1);
+  --ease-bounce: cubic-bezier(.34, 1.36, .64, 1);
+  --distance-base: 8px;
+  --scale-large: .96;
+  --blur-small: 2px;
+  --raised: 0 1px 2px #0000000a, 0 2px 3px #00000005;
+  font: 14px/1.5 Inter, system-ui, sans-serif;
+  font-optical-sizing: auto;
+  letter-spacing: -.015em;
+  -webkit-font-smoothing: antialiased;
+  -webkit-text-size-adjust: 100%;
+  accent-color: var(--accent);
+  caret-color: var(--accent);
+  background: var(--bg);
+  color: var(--text);
+}
+
+*, *::before, *::after { box-sizing: border-box }
+::selection { background: light-dark(#2f62e629, #8eb0ff47) }
+[hidden] { display: none !important }
+body { margin: 0 }
+button, input, select {
+  font: inherit;
+  letter-spacing: inherit;
+  color: inherit;
+  border: 0;
+  height: 40px;
+  touch-action: manipulation;
+}
+input, select {
+  min-width: 0;
+  padding: 0 13px;
+  width: 100%;
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  background: var(--surface);
+  transition: border-color var(--duration-quick) ease, box-shadow var(--duration-quick) ease;
+}
+input[readonly] { border-color: var(--line); background: var(--stage) }
+input::placeholder { color: var(--muted); opacity: 1 }
+button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  cursor: pointer;
+  padding: 0 16px;
+  border-radius: 99px;
+  white-space: nowrap;
+  font-weight: 510;
+  font-size: 13px;
+  background: var(--chip);
+  transition: background-color 200ms ease, color 200ms ease, scale var(--duration-quick) var(--ease-smooth-out);
+}
+button.quiet { background: transparent }
+button.primary { background: var(--text); color: var(--bg); font-size: 14px }
+button.danger { background: color-mix(in srgb, var(--danger) 9%, transparent); color: var(--danger) }
+button.icon { width: 36px; height: 36px; padding: 0; flex: none }
+button:disabled { cursor: progress }
+@media (hover: hover) {
+  input:enabled:not([readonly], :focus):hover, select:enabled:not(:focus):hover { border-color: color-mix(in srgb, var(--text) 28%, transparent) }
+  button:enabled:hover { background-color: var(--hover); transition-duration: 120ms, 120ms, var(--duration-quick) }
+  button.quiet:enabled:hover { background-color: var(--chip) }
+  button.primary:enabled:hover { background-color: color-mix(in srgb, var(--text) 86%, var(--bg)) }
+  button.danger:enabled:hover { background-color: color-mix(in srgb, var(--danger) 15%, transparent) }
+}
+button:enabled:active { scale: .97; transition-duration: var(--duration-micro) }
+button.icon:enabled:active { scale: .95 }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px }
+input:focus-visible, select:focus-visible {
+  outline: 0;
+  border-color: var(--focus);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 20%, transparent);
+}
+@media (prefers-contrast: more) {
+  :root {
+    --muted: light-dark(#454545, #d2d2d2);
+    --line: light-dark(#00000059, #ffffff66);
+    --edge: light-dark(#000000a6, #ffffffb3);
+  }
+}
+@media (forced-colors: active) {
+  button { border: 1px solid ButtonBorder }
+  button[aria-pressed=true] { border-color: Highlight }
+  input:focus-visible, select:focus-visible { outline: 2px solid Highlight }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after, ::backdrop {
+    transition: none !important;
+    animation: none !important;
+    scroll-behavior: auto !important;
+  }
+  button:enabled:active { scale: 1 !important }
+}
