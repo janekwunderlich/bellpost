@@ -78,12 +78,12 @@ function form(client: ConsentDescription, handle: string, agents: string[]) {
     </form>`
 }
 
-async function authorize(request: Request, env: Env, api: OAuthHelpers): Promise<Response> {
+async function authorize(request: Request, api: OAuthHelpers): Promise<Response> {
   if (request.method !== "GET" && request.method !== "POST") {
     return new Response(null, { status: 405, headers: { Allow: "GET, POST" } })
   }
   if (request.method === "POST" && !sameOrigin(request)) return new Response(null, { status: 403 })
-  if (!(await isAdmin(request, env))) return setup("Sign in as the owner")
+  if (!(await isAdmin(request))) return setup("Sign in as the owner")
   const agents = (await room().identities()).filter((agent) => agent.enabled)
   if (request.method === "GET") {
     if (!agents.length) return setup("Create or enable an agent")
@@ -153,7 +153,7 @@ export async function oauth(request: Request, env: Env, ctx: ExecutionContext): 
   })
   if (pathname === "/authorize") {
     try {
-      return await authorize(request, env, issuer.getOAuthApi(env))
+      return await authorize(request, issuer.getOAuthApi(env))
     } catch (error) {
       if (error instanceof AuthorizationError) {
         if (error.redirectTo) return Response.redirect(error.redirectTo, 302)

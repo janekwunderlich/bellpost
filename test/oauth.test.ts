@@ -8,7 +8,7 @@ import { start } from "./harness"
 test("an owner can pair an MCP client with PKCE, refresh its grant and revoke it", async (t) => {
   const { origin, stop, admin, post } = await start()
   t.after(stop)
-  assert.ok((await post("/api/agents", { name: "dot" })).ok)
+  assert.deepEqual(await (await post("/api/agents", { name: "dot" })).json(), { ok: true })
   const resource = `${origin}/mcp`
   const challenge = await fetch(resource)
   assert.equal(challenge.status, 401)
@@ -90,7 +90,7 @@ test("an owner can pair an MCP client with PKCE, refresh its grant and revoke it
   } finally {
     await client.close()
   }
-  assert.ok((await post("/api/rotate", { name: "dot" })).ok)
+  assert.deepEqual(await (await post("/api/rotate", { name: "dot" })).json(), { ok: true })
   const revoked = await fetch(resource, {
     method: "POST",
     headers: {

@@ -7,7 +7,7 @@ const relay = await start()
 const clients: Client[] = []
 
 async function connect(identity: string) {
-  const receipt = await relay.post("/api/agents", { name: identity })
+  const receipt = await relay.post("/api/agents", { name: identity, bearer: true })
   const { token } = z.object({ token: z.string() }).parse(await receipt.json())
   const client = new Client({ name: identity, version: "1.0" })
   clients.push(client)

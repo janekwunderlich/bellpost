@@ -6,7 +6,7 @@ const endpoint = new URL("/mcp", location.origin).href
 byId("endpoint").value = byId("pair-url").value = endpoint
 document.querySelectorAll(".host").forEach((node) => (node.textContent = location.host))
 
-let state, thread, refreshTimer, noticeTimer
+let state, thread, refreshTimer, noticeTimer, loginMode
 let generation = 0
 let saving = false
 
@@ -25,6 +25,7 @@ async function api(path, data) {
   if (!response.ok) {
     const error = new Error(result.error || "Request failed (" + response.status + ").")
     error.status = response.status
+    error.mode = result.mode
     throw error
   }
   return result
@@ -39,7 +40,15 @@ function notice(message, success = false) {
   noticeTimer = setTimeout(() => (area.textContent = ""), 3500)
 }
 
-function signIn(setup = false, error = "") {
+const loginActions = { local: "Sign in", enroll: "Create passkey", passkey: "Sign in with passkey" }
+
+function focusSignIn() {
+  if (byId("login").hidden) byId("retry").focus()
+  else if (byId("secret").required) byId("secret").focus()
+  else byId("login-submit").focus()
+}
+
+function clearDashboard() {
   ++generation
   clearTimeout(refreshTimer)
   modal.close()
@@ -51,13 +60,60 @@ function signIn(setup = false, error = "") {
   feed.replaceChildren()
   byId("roster").replaceChildren()
   byId("title").textContent = byId("title").title = "Inbox"
-  byId("loading").hidden = byId("console").hidden = true
+  byId("console").hidden = true
+  byId("loading").hidden = false
+}
+
+function signIn(mode = "retry", error = "") {
+  clearDashboard()
+  byId("loading").hidden = true
   byId("signin").hidden = false
-  byId("setup").hidden = !setup
-  byId("login").hidden = setup
+  if (
+    (mode === "enroll" || mode === "passkey") &&
+    !(
+      navigator.credentials &&
+      window.PublicKeyCredential?.parseCreationOptionsFromJSON &&
+      PublicKeyCredential.parseRequestOptionsFromJSON &&
+      PublicKeyCredential.prototype.toJSON
+    )
+  )
+    mode = "unsupported"
+  loginMode = mode
+  document.querySelectorAll("#signin [data-mode]").forEach((section) => {
+    section.hidden = section.dataset.mode !== mode
+  })
+  const action = loginActions[mode]
+  byId("retry").hidden = !!action
+  byId("login").hidden = !action
+  byId("login-submit").querySelector("span").textContent = action || ""
+  byId("secret").required = mode === "local" || mode === "enroll"
+  byId("secret-field").hidden = !byId("secret").required
   byId("login-error").textContent = error
+  byId("secret").removeAttribute("aria-invalid")
   byId("secret").value = ""
-  if (error && !setup) byId("secret").focus()
+  if (error) focusSignIn()
+}
+
+async function verifyPasskey(path, data) {
+  const options = await api(path, data)
+  let credential
+  try {
+    credential =
+      path === "enroll"
+        ? await navigator.credentials.create({
+            publicKey: PublicKeyCredential.parseCreationOptionsFromJSON(options),
+          })
+        : await navigator.credentials.get({
+            publicKey: PublicKeyCredential.parseRequestOptionsFromJSON(options),
+          })
+  } catch (error) {
+    if (error.name === "InvalidStateError")
+      throw new Error("This device already has a passkey for Bellpost. Try another passkey provider.")
+    if (error.name !== "NotAllowedError" && error.name !== "AbortError")
+      throw new Error("Couldn’t use a passkey. Check your browser and device settings, then try again.")
+  }
+  if (!credential) throw new Error("The passkey request was canceled or timed out. Please try again.")
+  return api(path + "/finish", { response: credential.toJSON() })
 }
 
 function status(offline) {
@@ -66,7 +122,7 @@ function status(offline) {
   byId("status").textContent = offline ? "Offline" : state.paused ? "Relay paused" : "Relay live"
 }
 
-async function refresh() {
+async function refresh(expired = false) {
   clearTimeout(refreshTimer)
   const version = ++generation
   try {
@@ -89,9 +145,10 @@ async function refresh() {
     }
   } catch (error) {
     if (version !== generation) return
-    if (error.status === 401) return signIn(false, state ? "Session ended. Please sign in again." : "")
-    if (error.status === 503) return signIn(true)
-    if (!state) return signIn(false, error.message)
+    if (error.status === 401)
+      return signIn(error.mode, expired || state ? "Session ended. Please sign in again." : "")
+    if (error.status === 503) return signIn("setup")
+    if (!state) return signIn("retry", error.message)
     status(true)
   }
   if (!document.hidden && version === generation) refreshTimer = setTimeout(refresh, 5000)
@@ -102,24 +159,31 @@ async function submit(path, data, onSuccess) {
   saving = true
   ++generation
   clearTimeout(refreshTimer)
-  const pending =
-    document.activeElement.closest("button") || document.activeElement.form?.querySelector("button.primary")
+  const pending = state
+    ? document.activeElement.closest("button") || document.activeElement.form?.querySelector("button.primary")
+    : byId("login-submit")
   const busyTimer = setTimeout(() => pending?.setAttribute("aria-busy", "true"), 150)
   const controls = document.querySelectorAll("button, input")
   controls.forEach((node) => (node.disabled = true))
   byId("modal-error").textContent = byId("login-error").textContent = ""
+  byId("secret").removeAttribute("aria-invalid")
   try {
-    const result = await api(path, data)
-    if (path === "logout") signIn()
-    else {
-      if (onSuccess) onSuccess(result)
-      else modal.close()
-      await refresh()
-    }
+    const result =
+      path === "enroll" || path === "passkey" ? await verifyPasskey(path, data) : await api(path, data)
+    if (onSuccess) onSuccess(result)
+    else modal.close()
+    if (path === "logout") clearDashboard()
+    await refresh()
   } catch (error) {
-    if (error.status === 503) signIn(true)
-    else if (!state || error.status === 401) signIn(false, error.message)
-    else if (modal.open) byId("modal-error").textContent = error.message
+    if (error.status === 503) signIn("setup")
+    else if (state && error.status === 401) {
+      clearDashboard()
+      return await refresh(true)
+    } else if (!state) {
+      if (error.status === 409) return await refresh()
+      signIn(error.mode || loginMode, error.message)
+      if (error.status === 401 && byId("secret").required) byId("secret").setAttribute("aria-invalid", "true")
+    } else if (modal.open) byId("modal-error").textContent = error.message
     else notice(error.message)
     if (state) refreshTimer = setTimeout(refresh, 5000)
   } finally {
@@ -127,7 +191,7 @@ async function submit(path, data, onSuccess) {
     pending?.removeAttribute("aria-busy")
     saving = false
     controls.forEach((node) => (node.disabled = false))
-    if (!byId("signin").hidden) (byId("setup").hidden ? byId("secret") : byId("retry")).focus()
+    if (!byId("signin").hidden) focusSignIn()
     else if (modal.open) byId("close").focus()
   }
 }
@@ -487,7 +551,9 @@ function show(panel, title, agent) {
   byId("close").focus()
 }
 
-function confirmAction(title, consequence, label, run) {
+function confirmAction(title, consequence, label, run, offerToken = false) {
+  byId("rotate-option").hidden = !offerToken
+  byId("rotate-bearer").checked = false
   show("confirm", title)
   byId("consequence").textContent = consequence
   byId("confirm-action").textContent = label
@@ -508,9 +574,10 @@ function create() {
 }
 
 function pair(name, token) {
+  byId("manual-token").hidden = !token
   show("pair", "Connect " + name, name)
   byId("paired-name").textContent = name
-  byId("token").value = token
+  byId("token").value = token ?? ""
 }
 
 function manage(agent) {
@@ -540,8 +607,13 @@ function manage(agent) {
     byId("url").focus()
   }
   byId("rotate").onclick = () =>
-    confirmAction("Rotate credentials?", revoked, "Rotate", () =>
-      submit("rotate", { name }, (result) => pair(name, result.token)),
+    confirmAction(
+      "Rotate credentials?",
+      revoked,
+      "Rotate",
+      () =>
+        submit("rotate", { name, bearer: byId("rotate-bearer").checked }, (result) => pair(name, result.token)),
+      true,
     )
   byId("enable").textContent = enabled ? "Disable agent" : "Enable agent"
   byId("enable").className = enabled ? "danger" : "primary"
@@ -596,11 +668,19 @@ for (const button of document.querySelectorAll("[data-copy]")) {
 }
 byId("login").onsubmit = (event) => {
   event.preventDefault()
+  if (byId("login").hidden || saving) return
   const secret = byId("secret").value
   byId("secret").value = ""
-  submit("login", { secret })
+  submit(loginMode === "local" ? "login" : loginMode, loginMode === "passkey" ? {} : { secret })
 }
-byId("retry").onclick = refresh
+byId("retry").onclick = async () => {
+  byId("retry").disabled = true
+  byId("retry").setAttribute("aria-busy", "true")
+  await refresh()
+  byId("retry").removeAttribute("aria-busy")
+  byId("retry").disabled = false
+  if (!byId("signin").hidden) focusSignIn()
+}
 byId("logout").onclick = () => submit("logout", {})
 byId("toggle").onclick = () =>
   state.paused
@@ -616,7 +696,7 @@ document.querySelector("[data-add]").onclick = create
 byId("create").onsubmit = (event) => {
   event.preventDefault()
   const name = byId("name").value
-  submit("agents", { name }, (result) => pair(name, result.token))
+  submit("agents", { name, bearer: byId("create-bearer").checked }, (result) => pair(name, result.token))
 }
 byId("all").onclick = allMessages
 byId("latest").onclick = jump

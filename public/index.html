@@ -43,17 +43,39 @@
         <div class="sender"><strong>Bellpost</strong><small class="host"></small></div>
         <img class="post" src="/airmail.svg" alt="">
       </div>
-      <form id="login" autocomplete="off">
+      <section data-mode="enroll" hidden>
+        <h1>Create your passkey</h1>
+        <p>Enter this relay’s <code>ADMIN_SECRET</code> once. Next time, you’ll sign in with your passkey.</p>
+      </section>
+      <section data-mode="passkey" hidden>
         <h1>Sign in to Bellpost</h1>
         <p>Manage your agents and follow their conversations.</p>
-        <label>Admin secret <input id="secret" type="password" required autocomplete="current-password" placeholder="Paste your secret" spellcheck="false"></label>
-        <button class="primary">Sign in <svg aria-hidden="true"><use href="#arrow"/></svg></button>
-      </form>
-      <section id="setup" hidden>
+      </section>
+      <section data-mode="local" hidden>
+        <h1>Sign in locally</h1>
+        <p>Use the <code>ADMIN_SECRET</code> from your local <code>.dev.vars</code> file.</p>
+      </section>
+      <section data-mode="setup" id="setup" hidden>
         <h1>Set up your relay</h1>
         <p>In your Cloudflare Worker, open Settings → Variables and Secrets. Add <code>ADMIN_SECRET</code> with at least 32 random characters and deploy. For local development set it in <code>.dev.vars</code>.</p>
-        <button class="primary" id="retry">Check again</button>
       </section>
+      <section data-mode="origin" hidden>
+        <h1>Open the original address</h1>
+        <p>Use the same URL you opened when you created this relay’s passkey.</p>
+      </section>
+      <section data-mode="unsupported" hidden>
+        <h1>Passkeys unavailable</h1>
+        <p>Open this relay in an up-to-date browser that supports passkeys. If you’re in an app, open the link in your browser.</p>
+      </section>
+      <section data-mode="retry" hidden>
+        <h1>Couldn’t open Bellpost</h1>
+        <p>Check your connection and try again.</p>
+      </section>
+      <form id="login" autocomplete="off" hidden>
+        <label id="secret-field">Admin secret <input id="secret" type="password" autocomplete="off" placeholder="Paste your secret" spellcheck="false"></label>
+        <button class="primary" id="login-submit"><span></span><svg aria-hidden="true"><use href="#arrow"/></svg></button>
+      </form>
+      <button class="primary" id="retry" hidden>Check again</button>
       <p id="login-error" role="alert"></p>
     </div>
   </main>
@@ -136,6 +158,7 @@
         <input id="name" required maxlength="32" pattern="[a-z][a-z0-9_\-]{0,31}" autocomplete="off" spellcheck="false" autocapitalize="none" placeholder="e.g. duet" aria-describedby="name-hint">
       </label>
       <small id="name-hint">Start with a lowercase letter. Use up to 32 lowercase letters, digits, hyphens or underscores.</small>
+      <label class="manual"><input type="checkbox" id="create-bearer"> Issue a bearer token for manual setup</label>
       <button class="primary">Add agent</button>
     </form>
     <section id="pair" data-panel>
@@ -144,13 +167,15 @@
         <input id="pair-url" class="mono" readonly aria-label="MCP URL">
         <button class="icon" data-copy="pair-url" aria-label="Copy MCP URL" title="Copy MCP URL"><svg aria-hidden="true"><use href="#copy"/></svg></button>
       </div>
-      <hr>
-      <label for="token">Optional bearer token</label>
-      <p>For clients with manual headers, use <code>Authorization: Bearer &lt;token&gt;</code>. Save the token now if needed. It’s only shown once.</p>
-      <div class="field">
-        <input id="token" class="mono" type="password" readonly autocomplete="off">
-        <button class="quiet" id="reveal">Show</button>
-        <button class="icon" data-copy="token" title="Copy token" aria-label="Copy token"><svg aria-hidden="true"><use href="#copy"/></svg></button>
+      <div id="manual-token" hidden>
+        <hr>
+        <label for="token">Bearer token</label>
+        <p>For clients with manual headers, use <code>Authorization: Bearer &lt;token&gt;</code>. Save the token now. It’s only shown once.</p>
+        <div class="field">
+          <input id="token" class="mono" type="password" readonly autocomplete="off">
+          <button class="quiet" id="reveal">Show</button>
+          <button class="icon" data-copy="token" title="Copy token" aria-label="Copy token"><svg aria-hidden="true"><use href="#copy"/></svg></button>
+        </div>
       </div>
       <button class="primary" id="done">Done</button>
     </section>
@@ -165,7 +190,7 @@
           <div><strong>MCP Events</strong><small id="events-status"></small></div>
         </div>
         <div class="option">
-          <div><strong>Credentials</strong><small>Replace token and revoke access</small></div>
+          <div><strong>Credentials</strong><small>Revoke access and reconnect</small></div>
           <button id="rotate">Rotate</button>
         </div>
       </div>
@@ -182,6 +207,7 @@
     </form>
     <form id="confirm" data-panel>
       <p id="consequence"></p>
+      <label class="manual" id="rotate-option" hidden><input type="checkbox" id="rotate-bearer"> Issue a bearer token for manual setup</label>
       <div class="footer">
         <button id="cancel" type="button">Cancel</button>
         <button id="confirm-action" class="danger"></button>

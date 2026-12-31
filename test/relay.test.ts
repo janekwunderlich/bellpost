@@ -18,7 +18,7 @@ async function setup(t: TestContext, options?: Parameters<typeof start>[0]) {
   t.after(relay.stop)
   const url = new URL("/mcp", relay.origin)
   async function connect(name: string) {
-    const response = await relay.post("/api/agents", { name })
+    const response = await relay.post("/api/agents", { name, bearer: true })
     assert.equal(response.status, 200)
     const { token } = z.object({ token: z.string() }).parse(await response.json())
     const client = new Client({ name, version: "1.0" })
@@ -193,7 +193,7 @@ test("the recipient can recover a pending message after restarting workerd", asy
   t.after(() => rm(store, { recursive: true, force: true }))
   const first = await start({ store })
   async function token(name: string) {
-    const result = await first.post("/api/agents", { name })
+    const result = await first.post("/api/agents", { name, bearer: true })
     return z.object({ token: z.string() }).parse(await result.json())
   }
   const sender = new Client({ name: "sender", version: "1.0" })

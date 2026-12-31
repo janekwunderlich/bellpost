@@ -22,9 +22,9 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
       if (size > limit) return new Response(null, { status: 413 })
       chunks.push(chunk)
     }
-    request = new Request(request, { body: new Blob(chunks) })
+    request = new Request(request, { method: request.method, body: new Blob(chunks) })
   }
-  if (url.pathname.startsWith("/api/")) return admin(request, env)
+  if (url.pathname.startsWith("/api/")) return admin(request)
   if (url.pathname === "/mcp") {
     if (request.headers.has("Origin") && !sameOrigin(request)) return new Response(null, { status: 403 })
     const token = request.headers.get("Authorization")?.match(/^Bearer (bp_[0-9a-f]{64})$/i)?.[1]
@@ -46,7 +46,10 @@ export default {
       return new Response(response.body, { status: response.status, headers })
     } catch {
       console.error({ event: "request_failed", method: request.method })
-      return Response.json({ error: "Request failed." }, { status: 500 })
+      return Response.json(
+        { error: "Request failed." },
+        { status: 500, headers: { "Cache-Control": "no-store" } },
+      )
     }
   },
 } satisfies ExportedHandler<Env>

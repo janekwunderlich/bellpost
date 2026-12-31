@@ -1,11 +1,12 @@
 import { DurableObject } from "cloudflare:workers"
 import { Effect, Result } from "effect"
+import { OwnerAuth } from "./auth"
 import { type Command, dispatch, recent } from "./messages"
 import { Wake, CallbackError } from "./wake"
 
 export type Grant = { name: string; generation: number }
 export type Change =
-  | { kind: "agents" | "rotate"; name: string; hash: string }
+  | { kind: "agents" | "rotate"; name: string; hash: string | null }
   | { kind: "agent"; name: string; enabled: boolean }
   | { kind: "pause"; paused: boolean }
   | { kind: "hook"; name: string; url: string; key: string }
@@ -14,6 +15,7 @@ export type Change =
 export class Room extends DurableObject {
   private readonly sql: SqlStorage
   private readonly wake: Wake
+  private readonly owner: OwnerAuth
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env)
     this.sql = ctx.storage.sql
@@ -32,6 +34,13 @@ export class Room extends DurableObject {
         message INTEGER NOT NULL REFERENCES messages(id), PRIMARY KEY(recipient,message)) WITHOUT ROWID;
     `)
     this.wake = new Wake(this.sql)
+    this.owner = new OwnerAuth(ctx.storage, env.ADMIN_SECRET)
+  }
+  ownerStatus(origin: string, cookie: string) {
+    return this.owner.status(origin, cookie)
+  }
+  ownerAction(request: Request) {
+    return this.owner.handle(request)
   }
   private get paused() {
     return !!this.sql.exec<{ paused: number }>("SELECT paused FROM settings WHERE id=1").one().paused

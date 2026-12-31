@@ -1,17 +1,22 @@
 import assert from "node:assert/strict"
 import { randomBytes } from "node:crypto"
+import { globSync } from "node:fs"
 import { convertV4MiniflareOptions, Miniflare, type V4FetchHandler } from "miniflare"
 import { compatibilityFlags } from "../infra"
 
 type Options = { out?: V4FetchHandler; store?: string }
 
 export function runtime(secret: string | undefined, options: Options = {}) {
+  const bundle = ".cloudflare/output/v1/workers/default/bundle"
   return new Miniflare(
     convertV4MiniflareOptions({
       host: "127.0.0.1",
       cf: false,
-      modules: true,
-      scriptPath: ".cloudflare/output/v1/workers/default/bundle/index.js",
+      modulesRoot: bundle,
+      modules: [bundle + "/index.js", ...globSync(bundle + "/assets/*.js")].map((path) => ({
+        type: "ESModule" as const,
+        path,
+      })),
       compatibilityDate: "2026-12-17",
       compatibilityFlags,
       durableObjects: { ROOM: { className: "Room", useSQLite: true } },

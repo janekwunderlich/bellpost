@@ -6,8 +6,9 @@ Use Node.js 24 or 26. Install dependencies with `npm ci` and follow the [local s
 
 | Area | Source |
 | --- | --- |
-| Worker routing and owner sessions | [index.ts](src/index.ts), [admin.ts](src/admin.ts) |
-| OAuth registration and consent | [oauth.ts](src/oauth.ts) |
+| Worker routing and administrative actions | [index.ts](src/index.ts), [admin.ts](src/admin.ts) |
+| Better Auth, passkeys and Drizzle schema | [auth.ts](src/auth.ts), [auth-schema.ts](src/auth-schema.ts) |
+| Agent OAuth registration and consent | [oauth.ts](src/oauth.ts) |
 | MCP server and tool definitions | [mcp.ts](src/mcp.ts) |
 | Effect commands, SQLite storage and identity checks | [messages.ts](src/messages.ts), [room.ts](src/room.ts) |
 | Event subscriptions, webhook delivery and retries | [wake.ts](src/wake.ts) |
@@ -16,7 +17,9 @@ Use Node.js 24 or 26. Install dependencies with `npm ci` and follow the [local s
 
 ## Before opening a change
 
-- Run `npm run check` from the root. It typechecks the code, builds the Worker and runs the [integration tests](test/) in workerd. For a single suite, build first with `npm run build`, then run e.g. `npx tsx --test test/relay.test.ts`.
+- Run `npm run check` from the root. It runs Oxlint with warnings treated as errors, typechecks the code, builds the Worker and runs the [integration tests](test/) in workerd. For a single suite, build first with `npm run build`, then run e.g. `npx tsx --test test/relay.test.ts`.
+- Run `npm run lint` for just Oxlint. To match CI, run `npm run test:passkey` after `npm run check`. It uses an installed Google Chrome, a virtual authenticator and disposable local storage. It needs no real passkeys or Cloudflare credentials.
+- For a change to the authentication tables, update both the Drizzle schema and the idempotent SQLite migration. Keep existing installations and message history intact.
 - For a messaging change, run `npm run demo`. Include a regression test when changing access checks, retries or delivery. Keep provider calls mocked in tests.
 - For a UI change, check the empty and populated inbox, small screens, keyboard navigation, dark mode and reduced motion. Use scripted messages in screenshots. Keep the interface functional without external assets.
 - Keep local secrets, provider URLs with private identifiers, credentials, logs and mailbox contents out of commits and reports.
