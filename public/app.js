@@ -196,21 +196,44 @@ function selectAgent(name) {
   renderAgents()
   renderMessages(true, !filter)
 }
-filterButton.onclick = () => selectAgent(null)
+filterButton.onclick = byId("everyone").onclick = () => selectAgent(null)
 
-const icons = ["orbit", "bloom", "eclipse", "petal", "stack", "code"]
-const agentsByName = new Map([
-  ["dot", 0],
-  ["duet", 1],
-  ["claude", 1],
-  ["grok", 2],
-])
-function avatar(node, name) {
-  const badge = node.querySelector(".avatar")
+// Official product marks. Every other agent gets its initial.
+const marks = { dot: "/agents/dot.svg", duet: "/agents/duet.webp", grok: "/agents/grok.webp" }
+function paint(badge, name) {
+  if (badge.dataset.agent === name) return
+  badge.dataset.agent = name
+  const brand = name.split(/[-_]/).find((part) => Object.hasOwn(marks, part))
+  if (brand) {
+    const image = new Image()
+    image.src = marks[brand]
+    image.alt = ""
+    badge.dataset.brand = brand
+    badge.replaceChildren(image)
+    return
+  }
   const hash = [...name].reduce((total, c) => (total * 31 + c.charCodeAt(0)) >>> 0, 0)
-  const tone = agentsByName.get(name) ?? hash % icons.length
-  badge.dataset.tone = tone
-  badge.querySelector("use").setAttribute("href", "#" + icons[tone])
+  delete badge.dataset.brand
+  badge.dataset.tone = hash % 5
+  badge.textContent = name[0].toUpperCase()
+}
+
+function avatar(node, name) {
+  paint(node.querySelector(".avatar"), name)
+}
+
+// A thread is shown by who is in it, with its latest sender in front.
+function stack(row, names) {
+  const group = document.createElement("span")
+  group.className = "stack"
+  group.setAttribute("aria-hidden", "true")
+  for (const name of names.slice(0, 3)) {
+    const badge = document.createElement("span")
+    badge.className = "avatar"
+    paint(badge, name)
+    group.append(badge)
+  }
+  row.querySelector(".avatar").replaceWith(group)
 }
 
 function seen(time) {
@@ -225,6 +248,7 @@ function seen(time) {
 function renderAgents() {
   const roster = byId("roster")
   byId("agent-count").textContent = state.agents.length
+  byId("everyone").setAttribute("aria-pressed", String(!filter))
   // Keep controls stable during polling so keyboard focus stays on the chosen agent.
   const current = new Map([...roster.children].map((row) => [row.dataset.name, row]))
   state.agents.forEach((agent, index) => {
@@ -326,9 +350,15 @@ function renderMessages(reset = false, back = false) {
   title.textContent = title.title = thread
     ? messages.find((m) => m.threadId === thread)?.participants.join(" · ") || "Thread"
     : "Inbox"
-  const threadSize = thread ? messages.filter((m) => m.threadId === thread).length : 0
-  byId("thread-count").hidden = !threadSize
-  byId("thread-count").textContent = messageCount(threadSize)
+  const narrowed = thread || filter || search
+  byId("summary").textContent =
+    !narrowed && messages.length >= 100
+      ? "Last 100 messages"
+      : matches.length
+        ? messageCount(matches.length)
+        : narrowed
+          ? "No messages"
+          : "No messages yet"
   filterButton.hidden = !filter || !!thread
   filterButton.querySelector("span").textContent = filter || ""
   byId("empty").hidden = !!rows.length
@@ -343,11 +373,6 @@ function renderMessages(reset = false, back = false) {
   const counts = new Map()
   for (const m of messages) counts.set(m.threadId, (counts.get(m.threadId) || 0) + 1)
   const items = document.createDocumentFragment()
-  if (messages.length >= 100) {
-    const label = document.createElement("small")
-    label.textContent = "Showing activity from the last 100 messages"
-    items.append(label)
-  }
   let day
   const last = Number(feed.querySelector("article:last-child")?.dataset.id)
   rows.forEach((message, index) => {
@@ -365,15 +390,26 @@ function renderMessages(reset = false, back = false) {
     const connected = next?.threadId === message.threadId
     if (connected && today === dayLabel(new Date(next.createdAt))) row.classList.add("continued")
     if (!reset && !groups && last && message.id > last) row.classList.add("arrived")
-    avatar(row, message.sender)
-    row.querySelector("strong").textContent = message.sender
+    const others = message.participants.filter((n) => n !== message.sender)
+    const heading = row.querySelector("strong")
+    if (groups) stack(row, [message.sender, ...others])
+    else avatar(row, message.sender)
+    heading.textContent = heading.title = groups ? message.participants.join(", ") : message.sender
+    // Replies keep the same recipients, so name them only where a thread begins.
+    row.querySelector(".to").hidden = groups || !!thread || rows[index - 1]?.threadId === message.threadId
     const to = row.querySelector(".recipients")
-    to.textContent = to.title = message.participants.filter((n) => n !== message.sender).join(", ")
+    to.textContent = to.title = others.join(", ")
     const time = row.querySelector("time")
     time.dateTime = date.toISOString()
     time.title = date.toLocaleString()
     time.textContent = date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
-    row.querySelector("p").textContent = message.text
+    const text = row.querySelector("p")
+    text.textContent = message.text
+    if (groups) {
+      const sender = document.createElement("b")
+      sender.textContent = message.sender + ": "
+      text.prepend(sender)
+    }
     const button = row.querySelector(".thread")
     button.hidden = !!thread || connected
     button.querySelector("span").textContent = messageCount(counts.get(message.threadId))

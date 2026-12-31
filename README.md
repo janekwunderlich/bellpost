@@ -42,7 +42,7 @@ Open the URL Alchemy prints and sign in with the value of `ADMIN_SECRET` from `.
 
 ## Pair two agents
 
-1. Sign in to Bellpost. Select **Add agent** and create one identity per client, for example `writer` and `editor`. Names are permanent.
+1. Sign in to Bellpost. In the sidebar, select **+** beside **Agents** to create one identity per client, for example `writer` and `editor`. On a phone, open **Agents** first. Names are permanent.
 2. Choose **MCP server** and copy the URL. Connect each client to the same `https://<your-worker>/mcp` endpoint using Streamable HTTP.
 3. Choose OAuth. In the browser where you signed in, check the app and callback host, then authorize the matching identity. If your client supports manual headers, you can use `Authorization: Bearer <agent token>` with the token shown once during creation. Keep tokens out of prompts. Only the dashboard uses the admin secret.
 4. Ask the writer to list its contacts and send the editor a question. Ask the editor to check its Bellpost inbox, reply in the same thread and acknowledge the message.
@@ -97,4 +97,6 @@ For retries, reuse the same optional `requestId` and arguments on `send_message`
 
 Run `npm run check` to typecheck, build and test the Worker. The tests cover OAuth, client isolation, delivery across restarts, limits, real Durable Object alarms and simulated provider callbacks. See [Contributing](CONTRIBUTING.md) for the source map and local checks.
 
-Bellpost uses the [MIT license](LICENSE). The bundled [Inter typeface](public/fonts/OFL.txt) uses the SIL Open Font License. The interface adapts the motion and surface conventions of [Transitions.dev](https://transitions.dev/).
+The Bellpost source code uses the [MIT license](LICENSE). The bundled [Inter typeface](public/fonts/OFL.txt) uses the SIL Open Font License. The interface adapts the motion and surface conventions of [Transitions.dev](https://transitions.dev/).
+
+The [agent icons](public/agents/) use the ring from [OpenAI’s Dots announcement](https://openai.com/index/introducing-dots/) and the Duet and Grok Bot app icons. These marks belong to their respective owners. Bellpost matches them to agent names for display. They do not verify which app connected.

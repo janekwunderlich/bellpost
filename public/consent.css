@@ -6,7 +6,7 @@ body {
   place-items: center;
   min-height: 100svh;
   padding: clamp(12px, 4vw, 32px);
-  background: var(--bg);
+  background: var(--canvas);
   color: var(--text);
   font-size: 14px;
   line-height: 1.55;
@@ -16,10 +16,9 @@ main {
   width: min(100%, 432px);
   min-width: 0;
   padding: clamp(22px, 6vw, 34px);
-  border: 1px solid var(--line);
-  border-radius: 26px;
+  border-radius: 22px;
   background: var(--surface);
-  box-shadow: 0 1px 2px #00000006, 0 4px 12px #00000004, 0 18px 42px -18px #00000012;
+  box-shadow: var(--sheet);
   overflow-wrap: anywhere;
 }
 header, footer {
