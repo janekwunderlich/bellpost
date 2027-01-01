@@ -4,7 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
-import { chromium } from "playwright-core"
+import { chromium, type Page } from "playwright-core"
 import { runtime } from "./harness"
 
 test("an owner enrolls once, returns with a passkey and recovers without losing the workspace", async (t) => {
@@ -39,17 +39,20 @@ test("an owner enrolls once, returns with a passkey and recovers without losing 
     const req = route.request()
     const url = new URL(req.url())
     if (url.origin !== origin) return route.abort()
-    if (!url.pathname.startsWith("/api/"))
+    if (!url.pathname.startsWith("/api/") && !url.pathname.startsWith("/mcp/"))
       return route.fulfill({ path: join("public", url.pathname === "/" ? "index.html" : url.pathname) })
+    const body = req.postDataBuffer()
+    const requestHeaders = await req.allHeaders()
+    if (body) requestHeaders["content-length"] = String(body.byteLength)
     const response = await mf.dispatchFetch(req.url(), {
       method: req.method(),
-      headers: await req.allHeaders(),
-      body: req.postData(),
+      headers: requestHeaders,
+      body,
     })
     const headers = Object.fromEntries(response.headers)
     const cookies = response.headers.getSetCookie()
     if (cookies.length) headers["set-cookie"] = cookies.join("\n")
-    return route.fulfill({ status: response.status, headers, body: await response.text() })
+    return route.fulfill({ status: response.status, headers, body: Buffer.from(await response.arrayBuffer()) })
   })
 
   const enroll = async (key: string) => {
@@ -101,4 +104,117 @@ test("an owner enrolls once, returns with a passkey and recovers without losing 
   await enroll(replacement)
   await page.waitForSelector("#roster .agent")
   assert.match(await page.innerText("#roster"), /writer/)
+  await t.test("the owner sends files, replies, reacts and cancels a scheduled follow-up", () =>
+    sendPostcard(page),
+  )
+  await t.test("a private channel and dependent tasks work on a narrow screen", () => coordinateTasks(page))
 })
+
+async function sendPostcard(page: Page) {
+  const buffer = Buffer.from([0, 1, 255, 254, 128, 0])
+  const name = "pièce jointe.bin"
+  await page.click("#endpoint-button")
+  await page.click("#show-schemas")
+  await page.fill("#schema-name", "review@1")
+  await page.click("#schema-form .primary")
+  await page.waitForSelector("#modal", { state: "hidden" })
+  await page.click("#compose")
+  await page.selectOption("#recipients", "writer")
+  await page.selectOption("#draft-schema", "review@1")
+  await page.fill("#draft-data", '{"approved":true}')
+  await page.fill("#body-text", "Check this attachment")
+  await page.setInputFiles("#attachments", { name, mimeType: "application/octet-stream", buffer })
+  await page.click("#send-message")
+  const file = page.locator("#feed a.chip")
+  await file.waitFor()
+  assert.match((await page.locator("#feed details").textContent()) ?? "", /review@1.*\s*\{\s*"approved": true/)
+  assert.equal(await file.getAttribute("download"), name)
+  // Chrome's download manager bypasses request interception. Fetch the exact
+  // link with the owner's cookies to keep the entire round trip in workerd.
+  const href = await file.getAttribute("href")
+  assert.ok(href && href.startsWith("/mcp/files/"))
+  const download = await page.evaluate(async (url) => {
+    const response = await fetch(url)
+    return {
+      status: response.status,
+      disposition: response.headers.get("content-disposition"),
+      bytes: Array.from(new Uint8Array(await response.arrayBuffer())),
+    }
+  }, href)
+  assert.equal(download.status, 200)
+  assert.equal(download.disposition, "attachment; filename*=UTF-8''" + encodeURIComponent(name))
+  assert.deepEqual(download.bytes, [...buffer])
+
+  await page.click("#feed .add-reaction")
+  await page.getByRole("button", { name: "👍", exact: true }).click()
+  await page.waitForSelector('#feed .reaction[aria-pressed="true"]')
+  await page.click("#feed .reply")
+  await page.fill("#body-text", "Reply in the same thread")
+  await page.click("#send-message")
+  await page.getByText("Reply in the same thread", { exact: true }).waitFor()
+  await page.click("#feed .thread:visible")
+  assert.equal(await page.locator("#feed article").count(), 2)
+
+  await page.click("#compose")
+  await page.fill("#body-text", "Any updates?")
+  await page.click("#schedule-button")
+  await page.check("#if-no-reply")
+  await page.click("#send-message")
+  await page.click("#scheduled-button")
+  await page.waitForSelector("#scheduled .scheduled-item")
+  assert.match(await page.innerText("#scheduled"), /If no reply/)
+  await page.click("#scheduled .danger")
+  await page.click("#scheduled-button")
+  await page.waitForSelector("#scheduled .scheduled-item")
+  assert.match(await page.innerText("#scheduled"), /cancelled/)
+  await page.click("#close")
+}
+
+async function coordinateTasks(page: Page) {
+  await page.setViewportSize({ width: 360, height: 740 })
+  await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" })
+  await page.click("#open-menu")
+  await page.click("#add-channel")
+  await page.fill("#channel-name", "launch")
+  await page.check("#channel-private")
+  await page.check('#channel-members input[value="writer"]')
+  await page.check("#restrict-posts")
+  await page.check('#channel-writers input[value="writer"]')
+  await page.click("#save-channel")
+  await page.getByText("#launch", { exact: true }).waitFor()
+  await page.click("#compose")
+  assert.match(await page.innerText("#audience"), /writer/)
+  await page.fill("#body-text", "First private post")
+  await page.click("#send-message")
+  await page.getByText("First private post", { exact: true }).waitFor()
+  await page.click("#open-menu")
+  await page.click("#tasks-button")
+
+  await page.click("#new-task")
+  await page.fill("#task-title", "Prepare brief")
+  await page.selectOption("#task-channel", "launch")
+  await page.selectOption("#task-assignee", "writer")
+  await page.fill("#task-labels", "launch, kind=writing")
+  await page.click("#save-task")
+  const brief = page.locator(".task-row").filter({ hasText: "Prepare brief" })
+  await brief.waitFor()
+  assert.match(await brief.innerText(), /writer.*#launch.*kind=writing/)
+
+  await page.click("#new-task")
+  await page.fill("#task-title", "Review brief")
+  await page.click("#dependencies summary")
+  await page.check("#task-needs input")
+  await page.click("#save-task")
+  const review = page.locator(".task-row").filter({ hasText: "Review brief" })
+  await review.locator('[data-status="waiting"]').waitFor()
+  await brief.click()
+  await page.click("#task-actions .primary")
+  await page.fill("#task-note", "Ready for review")
+  await page.click("#task-confirm")
+  await review.locator('[data-status="ready"]').waitFor()
+  await page.click("#closed-tasks")
+  await brief.locator('[data-status="completed"]').waitFor()
+  for (const selector of ["#activity", ".toolbar", "#task-list"]) {
+    assert.ok(await page.locator(selector).evaluate((el) => el.scrollWidth <= el.clientWidth), selector)
+  }
+}

@@ -41,14 +41,25 @@ test("three independent MCP clients hand off work and acknowledge without losing
     grok = await connect("grok"),
     duet = await connect("duet")
   assert.deepEqual(await dot.call("list_agents"), { me: "dot", agents: ["dot", "duet", "grok"], paused: false })
-  assert.deepEqual((await dot.client.listTools()).tools.map((t) => t.name).sort(), [
+  const tools = (await dot.client.listTools()).tools.map((t) => t.name)
+  for (const name of [
     "acknowledge",
     "list_agents",
     "read_inbox",
     "read_thread",
     "reply",
     "send_message",
+    "react",
+    "read_channel",
+    "read_events",
+    "schedule_message",
+    "list_tasks",
+    "set_presence",
+    "upload_file",
+    "read_file",
   ])
+    assert.ok(tools.includes(name), name)
+  assert.ok(!tools.includes("channel") && !tools.includes("register_schema"))
   const input = { to: ["grok"], text: "Check the release notes", requestId: "check-release" }
   const first = sent.parse(await dot.call("send_message", input)).message
   assert.deepEqual(sent.parse(await dot.call("send_message", input)).message, first)

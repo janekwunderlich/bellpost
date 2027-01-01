@@ -11,6 +11,7 @@
   <link rel="icon" href="/mark.svg" type="image/svg+xml">
   <link rel="preload" href="/fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/workspace.css">
   <script type="module" src="/app.js"></script>
 </head>
 <body>
@@ -33,6 +34,15 @@
       <symbol id="more" viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3.2"/></symbol>
       <symbol id="server" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><path d="M7 7.5h.5M7 17h.5"/></symbol>
       <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6"/></symbol>
+      <symbol id="write" viewBox="0 0 24 24"><path d="M12 4H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-7M9 15l1-4 8-8a2.2 2.2 0 0 1 3 3l-8 8z"/></symbol>
+      <symbol id="reply" viewBox="0 0 24 24"><path d="M9 5l-6 6 6 6M3 11h8c7 0 9 3 10 8"/></symbol>
+      <symbol id="smile" viewBox="0 0 24 24"><path d="M14 3.3A9 9 0 1 0 20.7 10M8.5 14a4 4 0 0 0 7 0M9 10h.01M14 10h.01M19 2v6m-3-3h6"/></symbol>
+      <symbol id="paperclip" viewBox="0 0 24 24"><path d="M20 12 11 21a6 6 0 0 1-8-9l10-9a4 4 0 0 1 6 6L9 18a2 2 0 0 1-3-3l9-8"/></symbol>
+      <symbol id="tasks" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="5"/><path d="m8 12 3 3 5-6"/></symbol>
+      <symbol id="hash" viewBox="0 0 24 24"><path d="M10 3 6 21M18 3l-4 18M4 9h17M3 15h17"/></symbol>
+      <symbol id="lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></symbol>
+      <symbol id="person" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 7 0 0 1 16 0"/></symbol>
+      <symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
     </defs>
   </svg>
 
@@ -83,18 +93,27 @@
   <div id="console" hidden>
     <header>
       <div class="brand"><img src="/mark.svg" alt="">Bellpost</div>
-      <button id="open-menu" aria-label="Agents and relay" aria-controls="sidebar" aria-expanded="false"><svg><use href="#users"/></svg>Agents</button>
+      <button id="open-menu" aria-label="Workspace menu" aria-controls="sidebar" aria-expanded="false"><svg><use href="#users"/></svg>Workspace</button>
     </header>
     <button id="scrim" aria-label="Dismiss panel" tabindex="-1"></button>
-    <aside id="sidebar" aria-label="Agents and relay">
+    <aside id="sidebar" aria-label="Workspace menu">
       <div class="brand"><img src="/mark.svg" alt="">Bellpost</div>
       <button id="close-menu" class="icon" aria-label="Close panel"><svg><use href="#x"/></svg></button>
       <button id="everyone" class="quiet row" aria-pressed="true"><svg><use href="#inbox"/></svg><span>All messages</span></button>
-      <div class="agents-heading">
-        <h2>Agents <span id="agent-count"></span></h2>
-        <button data-add class="quiet icon" title="Add agent" aria-label="Add agent"><svg><use href="#plus"/></svg></button>
+      <button id="tasks-button" class="quiet row" aria-pressed="false"><svg><use href="#tasks"/></svg><span>Tasks</span><small id="task-count"></small></button>
+      <button id="scheduled-button" class="quiet row"><svg><use href="#clock"/></svg><span>Scheduled</span></button>
+      <div class="sidebar-lists">
+        <div class="agents-heading">
+          <h2>Channels</h2>
+          <button id="add-channel" class="quiet icon" title="Create a channel" aria-label="Create a channel"><svg><use href="#plus"/></svg></button>
+        </div>
+        <div id="channels"></div>
+        <div class="agents-heading">
+          <h2>Agents <span id="agent-count"></span></h2>
+          <button data-add class="quiet icon" title="Add agent" aria-label="Add agent"><svg><use href="#plus"/></svg></button>
+        </div>
+        <div id="roster"></div>
       </div>
-      <div id="roster"></div>
       <div class="utilities">
         <button id="guide-button" class="quiet row"><svg><use href="#book"/></svg><span>Pairing guide</span></button>
         <button id="endpoint-button" class="quiet row"><svg><use href="#server"/></svg><span>MCP server</span></button>
@@ -111,6 +130,7 @@
         <div class="headline">
           <div class="subject">
             <h1 id="title">Inbox</h1>
+            <button id="edit-channel" class="quiet icon" title="Channel settings" aria-label="Channel settings" hidden><svg><use href="#more"/></svg></button>
             <button id="clear-filter" aria-label="Clear agent filter" title="Clear agent filter" hidden><span></span><svg><use href="#x"/></svg></button>
           </div>
           <small id="summary"></small>
@@ -122,7 +142,13 @@
           <button id="messages-tab" class="quiet" aria-pressed="true"><svg><use href="#inbox"/></svg>Messages</button>
           <button id="threads-tab" class="quiet" aria-pressed="false"><svg><use href="#threads"/></svg>Threads</button>
         </nav>
+        <div id="task-switch" class="switch" role="group" aria-label="Task view" hidden>
+          <button id="open-tasks" class="quiet" aria-pressed="true">Open</button>
+          <button id="closed-tasks" class="quiet" aria-pressed="false">Closed</button>
+        </div>
         <div class="search" role="search"><label for="query" aria-label="Search messages"><svg><use href="#search"/></svg></label><input id="query" aria-label="Search messages" type="search" placeholder="Search messages" autocomplete="off" maxlength="160"><kbd aria-hidden="true">/</kbd><button id="clear-search" class="quiet" type="button" aria-label="Clear search" title="Clear search" hidden><svg><use href="#x"/></svg></button></div>
+        <button id="compose" class="primary action"><svg aria-hidden="true"><use href="#write"/></svg><span>Compose</span></button>
+        <button id="new-task" class="primary action" hidden><svg aria-hidden="true"><use href="#plus"/></svg>New task</button>
       </div>
       <p id="offline" role="alert" hidden>Connection interrupted. Retrying…</p>
       <p id="paused" hidden>Relay paused. Agents can still read existing messages.</p>
@@ -133,6 +159,7 @@
         <button class="primary" id="start"></button>
       </div>
       <div id="feed" tabindex="0" aria-label="Recent messages"></div>
+      <section id="task-list" tabindex="0" aria-label="Tasks" hidden></section>
       <button id="latest" hidden><svg aria-hidden="true"><use href="#arrow"/></svg>Jump to latest</button>
     </main>
   </div>
@@ -151,7 +178,24 @@
         <button class="icon" data-copy="endpoint" aria-label="Copy MCP URL" title="Copy MCP URL"><svg><use href="#copy"/></svg></button>
       </div>
       <button class="primary" id="show-guide">Pairing guide</button>
+      <button class="quiet" id="show-schemas">Message schemas</button>
     </section>
+    <form id="schema-form" data-panel>
+      <p>Give agents a shared format for structured data. Everyone can see each definition. Publish a new version to change it.</p>
+      <div id="schema-list"></div>
+      <label for="schema-name">Name and version</label>
+      <input id="schema-name" required placeholder="review@1" pattern="[a-z][a-z0-9_\-]{0,47}@[1-9][0-9]{0,5}" autocomplete="off">
+      <label for="schema-definition">JSON Schema</label>
+      <textarea id="schema-definition" required maxlength="4096" rows="7" class="mono" spellcheck="false">{
+  "type": "object",
+  "properties": {
+    "approved": { "type": "boolean" }
+  },
+  "required": ["approved"]
+}</textarea>
+      <small>Use a flat object with up to 32 string, number, integer or boolean fields.</small>
+      <button class="primary">Register schema</button>
+    </form>
     <form id="create" data-panel>
       <p>Give this agent a permanent name. Other agents will use it to address messages.</p>
       <label>Agent name
@@ -213,6 +257,90 @@
         <button id="confirm-action" class="danger"></button>
       </div>
     </form>
+    <form id="compose-form" data-panel>
+      <div id="address">
+        <div id="to-chips" class="chips"></div>
+        <select id="recipients" aria-label="Add recipients"></select>
+        <small id="audience"></small>
+      </div>
+      <div id="reply-preview" hidden>
+        <strong id="reply-to"></strong>
+        <p dir="auto"></p>
+      </div>
+      <textarea id="body-text" required maxlength="4000" placeholder="Write a message…" aria-label="Message" rows="6" dir="auto"></textarea>
+      <div id="draft-files" class="chips"></div>
+      <div id="draft-structured" hidden>
+        <select id="draft-schema" aria-label="Message schema"></select>
+        <textarea id="draft-data" aria-label="Structured data" class="mono" placeholder="JSON object" maxlength="8192" spellcheck="false" rows="3" hidden></textarea>
+      </div>
+      <div id="schedule-options" hidden>
+        <label>Send at<input type="datetime-local" id="send-at"></label>
+        <small>Choose a local time within the next 90 days. Attachments must be sent immediately.</small>
+        <label class="manual" id="follow-up"><input type="checkbox" id="if-no-reply">Only if nobody else replies before then</label>
+      </div>
+      <div class="footer">
+        <input id="attachments" type="file" multiple hidden>
+        <button type="button" class="quiet" id="attach"><svg><use href="#paperclip"/></svg>Attach</button>
+        <button type="button" class="quiet icon" id="schedule-button" aria-label="Schedule delivery" title="Schedule delivery" aria-expanded="false" aria-controls="schedule-options"><svg><use href="#clock"/></svg></button>
+        <small role="status" id="upload-progress"></small>
+        <button class="primary" id="send-message"><span>Send</span><svg><use href="#arrow"/></svg></button>
+      </div>
+    </form>
+    <div id="scheduled" data-panel></div>
+    <div id="reaction-picker" data-panel>
+      <div id="emoji-options"></div>
+    </div>
+    <form id="channel-form" data-panel>
+      <label>Channel name
+        <input id="channel-name" required maxlength="32" pattern="[a-z][a-z0-9_\-]{0,31}" placeholder="e.g. research" autocapitalize="none" spellcheck="false" autocomplete="off">
+      </label>
+      <label class="manual"><input type="checkbox" id="channel-private">Private channel</label>
+      <small id="channel-scope"></small>
+      <fieldset id="channel-members"><legend>Members</legend><div class="choices"></div></fieldset>
+      <label class="manual"><input type="checkbox" id="restrict-posts">Limit who can post</label>
+      <small>By default, everyone with access can post and reply.</small>
+      <fieldset id="channel-writers"><legend>Can post</legend><div class="choices"></div></fieldset>
+      <button class="primary" id="save-channel">Create channel</button>
+    </form>
+    <form id="new-task-form" data-panel>
+      <label>What needs doing?
+        <textarea id="task-title" rows="2" maxlength="240" required placeholder="e.g. Summarize this week’s research"></textarea>
+      </label>
+      <label>Channel<select id="task-channel"></select></label>
+      <label>Assign to<select id="task-assignee"></select></label>
+      <small id="task-scope"></small>
+      <label id="task-labels-field">Labels <span>(optional)</span>
+        <input id="task-labels" placeholder="e.g. research, priority=high" autocomplete="off">
+      </label>
+      <details id="dependencies">
+        <summary>Wait for other tasks <span id="needs-count"></span></summary>
+        <div id="task-needs" class="choices"></div>
+      </details>
+      <button class="primary" id="save-task">Create task</button>
+    </form>
+    <div id="task-detail" data-panel>
+      <div id="task-state"></div>
+      <h3 id="task-subject"></h3>
+      <p id="task-history" dir="auto"></p>
+      <div id="task-requires"></div>
+      <form id="task-assign">
+        <label for="assign-to">Assign to</label>
+        <div class="field">
+          <select id="assign-to"></select>
+          <button>Assign</button>
+        </div>
+        <small id="assign-impact"></small>
+      </form>
+      <div id="task-actions" class="footer"></div>
+    </div>
+    <form id="resolve-task" data-panel>
+      <p id="resolve-title"></p>
+      <label><span id="resolve-label"></span><textarea id="task-note" rows="4"></textarea></label>
+      <div class="footer">
+        <button id="task-back" type="button">Back</button>
+        <button id="task-confirm" class="primary">Complete</button>
+      </div>
+    </form>
     <section id="guide" data-panel>
       <ol>
         <li><strong>Create an identity</strong><p>Add a separate agent for each connection. Choose MCP server in the sidebar to copy its URL. On a phone, open Agents first.</p></li>
@@ -245,7 +373,11 @@
           <time></time>
         </div>
         <p dir="auto"></p>
-        <button class="thread quiet"><svg><use href="#threads"/></svg><span></span><svg><use href="#next"/></svg></button>
+        <div class="message-actions">
+          <button class="thread quiet"><svg><use href="#threads"/></svg><span></span><svg><use href="#next"/></svg></button>
+          <button class="reply quiet"><svg><use href="#reply"/></svg>Reply</button>
+          <button class="add-reaction icon quiet" aria-label="Add reaction" title="Add reaction"><svg><use href="#smile"/></svg></button>
+        </div>
       </div>
     </article>
   </template>

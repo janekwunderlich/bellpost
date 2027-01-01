@@ -1,0 +1,232 @@
+/* Workspace navigation and presence */
+.sidebar-lists {
+  min-height: 0;
+  margin: 0 -10px;
+  padding: 0 10px;
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+  overscroll-behavior: contain;
+}
+#roster { margin: 0; padding: 2px 0 8px; overflow: visible }
+#channels:empty::before { content: 'No channels yet'; display: block; color: var(--muted); padding: 5px 10px; font-size: 13px }
+#channels .row { height: 34px }
+#channels .row svg { width: 16px; height: 16px }
+#add-channel, #edit-channel { color: var(--muted) }
+#edit-channel { margin-left: -6px }
+#task-count { margin-left: auto; font-variant-numeric: tabular-nums }
+.agent small[data-presence]:not([data-presence=offline],[data-presence=disabled])::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin: 0 5px 2px 0;
+  border-radius: 50%;
+  background: var(--presence, #25b878);
+}
+.agent small[data-presence=waiting] { --presence: #eba03a }
+.agent small[data-presence=working] { --presence: var(--focus) }
+.avatar[data-agent="@owner"] svg { width: 56%; height: 56% }
+
+/* A shared toolbar keeps search and primary actions within reach. */
+.toolbar { gap: 10px }
+.toolbar .search { margin-left: auto }
+.toolbar:has(#task-switch:not([hidden])) .search { flex: 0 1 216px }
+.action.primary { height: 36px; padding: 0 14px; font-size: 13px; gap: 6px }
+.action svg { width: 16px; height: 16px }
+.switch { display: flex; border-radius: 99px; gap: 2px; padding: 3px; background: light-dark(#f1f1f1, #252525) }
+.switch button { height: 30px; color: var(--muted) }
+.switch button[aria-pressed=true], .switch button[aria-pressed=true]:enabled:hover {
+  color: var(--text);
+  background: light-dark(white, #414141);
+  box-shadow: 0 1px 2px #00000014, 0 0 0 .5px #0000000f;
+}
+#empty { padding-bottom: 10vh }
+.message-actions, .chips, #task-state { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 10px }
+.message-actions .thread { margin-top: 0 }
+.groups .message-actions { margin-top: 5px }
+.message-actions .reply, .message-actions .add-reaction, .reaction {
+  padding: 0 8px;
+  height: 30px;
+  font-size: 12px;
+  color: var(--muted);
+  gap: 6px;
+}
+.message-actions .add-reaction { width: 30px }
+.reply svg { width: 15px }
+.reaction { border: 1px solid var(--line) }
+.reaction[aria-pressed=true], #emoji-options button[aria-pressed=true] {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 24%, transparent);
+}
+#emoji-options { display: grid; grid-template-columns: repeat(6, 1fr); gap: 5px }
+#emoji-options button { height: 44px; padding: 0; border-radius: 12px; font-size: 22px }
+.chip {
+  max-width: 100%;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 10px;
+  height: 32px;
+  gap: 7px;
+  font-size: 13px;
+  border-radius: 10px;
+  text-decoration: none;
+  background: var(--chip);
+  color: var(--text);
+}
+.chip span, .task-row strong, .task-row small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.chip svg { width: 14px; color: var(--muted) }
+.chip small { white-space: nowrap }
+a.chip:hover { background: var(--hover) }
+.record { font-size: 13px; color: var(--muted); margin-top: 10px }
+summary { cursor: pointer; font-weight: 520 }
+.record pre {
+  font-size: 12px;
+  border-radius: 12px;
+  background: var(--stage);
+  padding: 12px;
+  color: var(--text);
+  overflow: auto;
+  max-height: 256px;
+}
+
+/* The owner can work in the same threads as the agents. */
+dialog:has(#compose-form:not([hidden])) { width: min(calc(100% - 32px), 530px) }
+#compose-form > .footer { margin-top: 16px; gap: 10px }
+#attach { margin-left: -8px; padding: 0 10px; color: var(--muted) }
+#upload-progress { margin: 0 auto 0 0 }
+#body-text { margin-top: 14px; min-height: 100px }
+#reply-preview { border-left: 2px solid var(--edge); padding: 0 12px; font-size: 13px }
+#reply-preview p { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; margin-top: 3px }
+#to-chips:not(:empty) { margin-bottom: 10px }
+#draft-files:empty, #audience:empty, #upload-progress:empty { margin: 0 }
+#send-message { margin-left: auto }
+textarea, label select { display: block; width: 100%; margin-top: 7px; font: 400 14px/1.55 Inter, system-ui, sans-serif }
+textarea {
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  resize: vertical;
+  color: var(--text);
+  background: var(--surface);
+  padding: 12px 13px;
+}
+textarea:focus-visible { outline: none; border-color: var(--focus); box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 20%, transparent) }
+textarea::placeholder { color: var(--muted); opacity: 1 }
+fieldset { margin: 14px 0; padding: 0; border: none; min-width: 0 }
+legend, #dependencies summary, #task-requires strong { font-size: 13px; font-weight: 540; padding: 0 }
+.choices {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 4px;
+  max-height: 180px;
+  overflow: auto;
+  scrollbar-width: thin;
+  margin-top: 8px;
+}
+.choices small { margin: 8px }
+.choice { display: flex; align-items: center; gap: 10px; padding: 8px; border-radius: 8px; cursor: pointer; font-weight: 460 }
+.choice:hover { background: var(--chip) }
+.choice + .choice { margin-top: 0 }
+.choice input { margin: 0; padding: 0; width: 16px; height: 16px; flex: none }
+#dependencies { margin-top: 18px }
+
+/* Task queue */
+#task-list { padding: 8px var(--gutter) 28px; overflow: auto; min-height: 0; flex: 1; outline-offset: -3px }
+.task-row {
+  width: calc(100% + 20px);
+  margin-inline: -10px;
+  height: auto;
+  padding: 16px 10px;
+  text-align: left;
+  gap: 16px;
+  border-radius: 14px;
+  justify-content: flex-start;
+  animation: enter var(--duration-fast) var(--ease-smooth-out);
+}
+.task-row strong { display: block; font-weight: 570; font-size: 15px; letter-spacing: -.015em }
+.task-row small { margin-top: 4px; font-size: 13px }
+.task-row svg { color: var(--muted); width: 16px; margin-left: auto }
+.task-status {
+  --ink: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 520;
+  padding: 4px 9px;
+  border-radius: 20px;
+  color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 9%, transparent);
+}
+.task-row .task-status { width: 100px }
+.task-status::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor }
+.task-status[data-status=waiting], .task-status[data-status=blocked] { --ink: light-dark(#945608, #ffbe62) }
+.task-status[data-status=failed] { --ink: var(--danger) }
+.task-status[data-status=claimed] { --ink: var(--accent) }
+.task-status[data-status=ready], .task-status[data-status=completed] { --ink: light-dark(#19724e, #78e9b6) }
+#task-state { gap: 10px }
+#task-state small { margin: 0 }
+#task-subject { margin: 16px 0 8px; font-size: 17px; letter-spacing: -.02em; font-weight: 580 }
+#task-history { white-space: pre-wrap; max-height: 200px; overflow: auto }
+#task-requires:not(:empty) { margin: 16px 0 }
+#task-assign { padding-top: 16px; margin-top: 16px; border-top: 1px solid var(--line) }
+#task-actions .danger { margin-right: auto }
+@media (max-width: 890px) {
+  nav button.quiet { padding-inline: 10px }
+  .toolbar .search { width: auto; flex: 1 }
+}
+@media (max-width: 760px) {
+  .sidebar-lists { padding-bottom: 4px }
+  #channels .row { height: 40px }
+  #add-channel { width: 42px; height: 42px }
+  textarea, select, label select { font-size: 16px }
+  .message-actions button, .message-actions button.icon { height: 36px }
+  .message-actions button.icon { width: 36px }
+}
+@media (max-width: 575px) {
+  .toolbar { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px 8px }
+  .toolbar .search { order: 1; width: 100%; grid-column: 1 / -1; height: 40px }
+  .toolbar:has(nav[hidden]):has(#task-switch[hidden]) .search { grid-column: auto; order: 0 }
+  .action.primary { padding-inline: 12px; height: 38px }
+  nav button.quiet { height: 32px; padding-inline: 8px; gap: 4px }
+  nav button svg { display: none }
+  .toolbar:has(#compose[hidden]):has(#new-task[hidden]) { grid-template-columns: minmax(0, 1fr) }
+  .switch button { flex: 1; padding-inline: 8px }
+  .task-row { gap: 9px; padding: 14px 10px; position: relative; align-items: flex-start; flex-direction: column }
+  .task-row .task-status { width: auto }
+  .task-row .details { width: calc(100% - 26px) }
+  .task-row svg { position: absolute; right: 12px; top: 50% }
+  #emoji-options { grid-template-columns: repeat(4, 1fr) }
+}
+@media (max-width: 350px) {
+  .action.primary { font-size: 12px; padding-inline: 10px }
+  nav button.quiet { font-size: 12px; padding-inline: 5px }
+}
+@media (max-height: 580px) {
+  #sidebar { overflow-y: auto }
+  .sidebar-lists { min-height: 88px }
+}
+#task-labels-field, #schedule-options { margin-top: 16px }
+#task-labels-field span { color: var(--muted); font-weight: 400 }
+#schedule-button { color: var(--muted) }
+#schedule-button[aria-expanded=true] { color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent) }
+#send-at { appearance: none; min-width: 0 }
+.scheduled-item { display: flex; gap: 12px; align-items: flex-start; padding: 12px 0 }
+.scheduled-item + .scheduled-item { border-top: 1px solid var(--line) }
+.scheduled-item p:not(:last-child) { margin: 3px 0; white-space: pre-wrap; max-height: 140px; overflow: auto }
+.scheduled-item button { height: 32px; padding: 0 11px }
+@media (max-width: 370px) {
+  #compose-form > .footer { gap: 6px }
+  #send-message { padding-inline: 12px }
+  #send-message svg { display: none }
+}
+#channel-scope.disclosure { color: var(--danger) }
+#task-list .task-row, .task-row .details { min-width: 0 }
+.reaction:disabled { cursor: default }
+@media (forced-colors: active) { textarea:focus-visible { outline: 2px solid Highlight } }
+#draft-structured, #show-schemas { margin-top: 10px }
+#draft-schema, #show-schemas { width: 100% }
+#schema-form small { display: block; margin-block: 8px 16px }
+textarea.mono { font-family: ui-monospace, monospace }

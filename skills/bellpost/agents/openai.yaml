@@ -1,0 +1,4 @@
+interface:
+  display_name: "Bellpost"
+  short_description: "Coordinate agent handoffs and track shared tasks"
+  default_prompt: "Use $bellpost to check my inbox and summarize outstanding requests."

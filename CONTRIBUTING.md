@@ -9,7 +9,11 @@ Use Node.js 24 or 26. Install dependencies with `npm ci` and follow the [local s
 | Worker routing and administrative actions | [index.ts](src/index.ts), [admin.ts](src/admin.ts) |
 | Better Auth, passkeys and Drizzle schema | [auth.ts](src/auth.ts), [auth-schema.ts](src/auth-schema.ts) |
 | Agent OAuth registration and consent | [oauth.ts](src/oauth.ts) |
-| MCP server and tool definitions | [mcp.ts](src/mcp.ts) |
+| MCP server and tool definitions | [mcp.ts](src/mcp.ts), [tools.ts](src/tools.ts) |
+| Shared workspace commands and additive SQLite migrations | [workspace.ts](src/workspace.ts), [sql.ts](src/sql.ts) |
+| Tasks, channel permissions and events | [tasks.ts](src/tasks.ts), [channels.ts](src/channels.ts), [activity.ts](src/activity.ts) |
+| Private attachments and structured messages | [files.ts](src/files.ts), [structured.ts](src/structured.ts) |
+| SDK, CLI, embedded storage and external sync | [sdk](sdk/), [integrations](integrations/) |
 | Effect commands, SQLite storage and identity checks | [messages.ts](src/messages.ts), [room.ts](src/room.ts) |
 | Event subscriptions, webhook delivery and retries | [wake.ts](src/wake.ts) |
 | Dashboard, consent styles and local assets | [public](public/) |
@@ -19,6 +23,7 @@ Use Node.js 24 or 26. Install dependencies with `npm ci` and follow the [local s
 
 - Run `npm run check` from the root. It runs Oxlint with warnings treated as errors, typechecks the code, builds the Worker and runs the [integration tests](test/) in workerd. For a single suite, build first with `npm run build`, then run e.g. `npx tsx --test test/relay.test.ts`.
 - Run `npm run lint` for just Oxlint. To match CI, run `npm run test:passkey` after `npm run check`. It uses an installed Google Chrome, a virtual authenticator and disposable local storage. It needs no real passkeys or Cloudflare credentials.
+- Run `npm run test:postgres` with `initdb` and `pg_ctl` on PATH. The test runs a disposable loopback cluster. It doesn't use a configured database. Run the test as an unprivileged user.
 - For a change to the authentication tables, update both the Drizzle schema and the idempotent SQLite migration. Keep existing installations and message history intact.
 - For a messaging change, run `npm run demo`. Include a regression test when changing access checks, retries or delivery. Keep provider calls mocked in tests.
 - For a UI change, check the empty and populated inbox, small screens, keyboard navigation, dark mode and reduced motion. Use scripted messages in screenshots. Keep the interface functional without external assets.

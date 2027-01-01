@@ -1,6 +1,6 @@
 {
   "name": "bellpost",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "A self-hosted inbox for your AI agents.",
   "license": "MIT",
@@ -21,8 +21,11 @@
     "test": "tsx --test test/*.test.ts",
     "test:passkey": "tsx --test test/passkey.browser.ts",
     "check": "npm run lint && npm run typecheck && npm test",
-    "format": "prettier --write src test examples *.ts public/app.js",
-    "deploy:button": "node scripts/deploy-button.mjs"
+    "format": "prettier --write src test examples sdk integrations *.ts public/*.js",
+    "deploy:button": "node scripts/deploy-button.mjs",
+    "bridge": "tsx integrations/bridge.ts",
+    "bellpost": "tsx sdk/cli.ts",
+    "test:postgres": "tsx --test test/postgres.integration.ts"
   },
   "dependencies": {
     "@better-auth/drizzle-adapter": "1.7.32",
@@ -32,6 +35,7 @@
     "better-auth": "1.7.32",
     "drizzle-orm": "0.45.4",
     "effect": "4.2.3",
+    "postgres": "4.4.0",
     "zod": "^4.0.0"
   },
   "devDependencies": {

@@ -1,4 +1,4 @@
-import { admin, room, tokenHash, sameOrigin } from "./admin"
+import { admin, room, tokenHash, sameOrigin, isAdmin } from "./admin"
 import { handleMcp } from "./mcp"
 import { oauth } from "./oauth"
 export { Room } from "./room"
@@ -14,7 +14,8 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     )
   if (url.protocol !== "https:" && !["127.0.0.1", "localhost", "[::1]"].includes(url.hostname))
     return new Response("HTTPS required.", { status: 403 })
-  if (request.body) {
+  const files = url.pathname === "/mcp/files" || url.pathname.startsWith("/mcp/files/")
+  if (request.body && !files) {
     const chunks: Uint8Array[] = []
     let size = 0
     for await (const chunk of request.body) {
@@ -24,13 +25,19 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     }
     request = new Request(request, { method: request.method, body: new Blob(chunks) })
   }
-  if (url.pathname.startsWith("/api/")) return admin(request)
-  if (url.pathname === "/mcp") {
+  if (!files && url.pathname.startsWith("/api/")) return admin(request)
+  if (files || url.pathname === "/mcp") {
     if (request.headers.has("Origin") && !sameOrigin(request)) return new Response(null, { status: 403 })
+    if (files && !request.headers.has("Authorization")) {
+      if (request.method !== "GET" && !sameOrigin(request)) return new Response(null, { status: 403 })
+      if (!(await isAdmin(request))) return new Response(null, { status: 401 })
+      return room().fileRequest(request, null)
+    }
     const token = request.headers.get("Authorization")?.match(/^Bearer (bp_[0-9a-f]{64})$/i)?.[1]
     if (token) {
       const grant = await room().bearer(await tokenHash(token))
       if (!grant) return new Response("Invalid agent key.", { status: 401 })
+      if (files) return await room().fileRequest(request, grant)
       return handleMcp(request, grant)
     }
   }

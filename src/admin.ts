@@ -2,6 +2,7 @@ import { exports as worker } from "cloudflare:workers"
 import { z } from "zod"
 import { hash, hex } from "./tokens"
 import { agentName } from "./messages"
+import { workCommand } from "./workspace"
 import type { Change } from "./room"
 
 export function room() {
@@ -49,6 +50,12 @@ export async function admin(request: Request) {
     return room().ownerAction(request)
   if (!(await isAdmin(request))) return fail("Sign in to Bellpost.", 401)
   const data = await request.json().catch(() => null)
+  if (kind === "work") {
+    const input = workCommand.safeParse(data)
+    if (!input.success) return fail("Invalid workspace action. Check the entered values.")
+    const result = await room().command(null, input.data)
+    return result.data ? Response.json(result.data) : fail(result.error ?? "Action failed.")
+  }
   const parsed = changes.safeParse(data && typeof data === "object" ? { ...data, kind } : null)
   if (!parsed.success) return fail("Invalid settings. Check the entered values.")
   const change = parsed.data

@@ -13,6 +13,7 @@ export default Alchemy.Stack(
   Effect.gen(function* () {
     const secret = yield* Config.Redacted("ADMIN_SECRET")
     const kv = yield* Cloudflare.KV.Namespace("OAuth")
+    const files = yield* Cloudflare.R2.Bucket("Files")
     const worker = yield* Cloudflare.Worker("Bellpost", {
       main: "./src/index.ts",
       // The pinned Alchemy beta ships a November workerd binary.
@@ -22,6 +23,7 @@ export default Alchemy.Stack(
       env: {
         ADMIN_SECRET: secret,
         OAUTH_KV: kv,
+        FILES: files,
         ROOM: Cloudflare.DurableObject("Room"),
       },
     })

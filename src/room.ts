@@ -1,7 +1,11 @@
 import { DurableObject } from "cloudflare:workers"
-import { Effect, Result } from "effect"
+import { Workspace, type Work } from "./workspace"
+import { owner } from "./sql"
+import { channels } from "./channels"
+import { presence } from "./activity"
+import { Attachments } from "./files"
 import { OwnerAuth } from "./auth"
-import { type Command, dispatch, recent } from "./messages"
+import { recent } from "./messages"
 import { Wake, CallbackError } from "./wake"
 
 export type Grant = { name: string; generation: number }
@@ -16,24 +20,14 @@ export class Room extends DurableObject {
   private readonly sql: SqlStorage
   private readonly wake: Wake
   private readonly owner: OwnerAuth
+  private readonly work: Workspace
+  private readonly files: Attachments
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env)
     this.sql = ctx.storage.sql
-    this.sql.exec(`
-      CREATE TABLE IF NOT EXISTS agents(name TEXT PRIMARY KEY, hash TEXT UNIQUE, generation INTEGER NOT NULL DEFAULT 1,
-        enabled INTEGER NOT NULL DEFAULT 1, lastSeen INTEGER);
-      CREATE TABLE IF NOT EXISTS settings(id INTEGER PRIMARY KEY, paused INTEGER NOT NULL);
-      INSERT OR IGNORE INTO settings VALUES(1,0);
-      CREATE TABLE IF NOT EXISTS threads(id TEXT PRIMARY KEY, members TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY AUTOINCREMENT,
-        threadId TEXT NOT NULL REFERENCES threads(id), sender TEXT NOT NULL REFERENCES agents(name),
-        text TEXT NOT NULL, createdAt INTEGER NOT NULL, requestId TEXT, op TEXT NOT NULL, UNIQUE(sender,requestId));
-      CREATE INDEX IF NOT EXISTS by_thread ON messages(threadId,id);
-      CREATE INDEX IF NOT EXISTS by_sender ON messages(sender,createdAt);
-      CREATE TABLE IF NOT EXISTS inbox(recipient TEXT NOT NULL REFERENCES agents(name),
-        message INTEGER NOT NULL REFERENCES messages(id), PRIMARY KEY(recipient,message)) WITHOUT ROWID;
-    `)
     this.wake = new Wake(this.sql)
+    this.work = new Workspace(this.sql, this.wake)
+    this.files = new Attachments(this.sql, env.FILES)
     this.owner = new OwnerAuth(ctx.storage, env.ADMIN_SECRET)
   }
   ownerStatus(origin: string, cookie: string) {
@@ -48,19 +42,31 @@ export class Room extends DurableObject {
   identities() {
     return this.sql
       .exec<{ name: string; generation: number; enabled: number; lastSeen: number | null }>(
-        "SELECT name,generation,enabled,lastSeen FROM agents ORDER BY name",
+        "SELECT name,generation,enabled,lastSeen FROM agents WHERE name!='@owner' ORDER BY name",
       )
       .toArray()
       .map((a) => ({ ...a, enabled: !!a.enabled }))
   }
   state() {
+    const statuses = new Map(presence(this.sql).map((a) => [a.name, a]))
     return {
       paused: this.paused,
-      agents: this.identities().map((a) => ({ ...a, ...this.wake.status(a.name) })),
+      channels: channels(this.sql, owner),
+      schemaNames: this.sql
+        .exec<{ name: string }>("SELECT name FROM schemas ORDER BY name")
+        .toArray()
+        .map((row) => row.name),
+      tasks: this.work.tasks.list(owner),
+      agents: this.identities().map((a) => ({ ...a, ...statuses.get(a.name), ...this.wake.status(a.name) })),
       messages: recent(this.sql),
     }
   }
-  change(change: Change): string | null {
+  async change(change: Change) {
+    const result = this.applyChange(change)
+    await this.schedule()
+    return result
+  }
+  private applyChange(change: Change): string | null {
     return this.ctx.storage.transactionSync(() => {
       if (change.kind === "pause") {
         this.sql.exec("UPDATE settings SET paused=? WHERE id=1", Number(change.paused))
@@ -84,6 +90,7 @@ export class Room extends DurableObject {
             Number(change.enabled),
             name,
           )
+          this.work.revoke(name)
           this.wake.clear(name)
         }
         return null
@@ -93,6 +100,7 @@ export class Room extends DurableObject {
         this.wake.hook(name, change.url, change.key)
       } else {
         this.sql.exec("UPDATE agents SET hash=?,generation=generation+1 WHERE name=?", change.hash, name)
+        this.work.revoke(name)
         this.wake.clear(name)
       }
       return null
@@ -119,15 +127,48 @@ export class Room extends DurableObject {
       now - 30_000,
     )
   }
-  async command(grant: Grant, command: Command) {
-    if (!this.valid(grant)) return { error: "Access revoked." }
-    this.touch(grant.name)
-    const result = this.ctx.storage.transactionSync(() =>
-      Effect.runSync(Effect.result(dispatch(this.sql, this.wake, grant.name, command, this.paused))),
+  async command(grant: Grant | null, command: Work) {
+    if (grant && !this.valid(grant)) return { error: "Access revoked." }
+    const data = this.ctx.storage.transactionSync(() => {
+      const result = this.work.run(grant?.name ?? owner, command)
+      if (command.op === "channel" && !result.error) this.wake.prune(command.name)
+      return result
+    })
+    if (typeof data.error === "string") return { error: data.error }
+    if (
+      [
+        "send",
+        "reply",
+        "create_task",
+        "claim_task",
+        "update_task",
+        "channel",
+        "schedule_message",
+        "cancel_scheduled",
+      ].includes(command.op)
     )
-    if (Result.isFailure(result)) return { error: result.failure.message }
-    if (command.op === "send" || command.op === "reply") await this.schedule()
-    return { data: result.success }
+      await this.schedule()
+    return { data }
+  }
+  async fileRequest(request: Request, grant: Grant | null) {
+    const valid = () => !grant || this.valid(grant)
+    if (!valid()) return new Response(null, { status: 401 })
+    if (this.paused && request.method === "POST")
+      return Response.json({ error: "Relay paused." }, { status: 409 })
+    const response = await this.files.http(grant?.name ?? owner, request, valid)
+    if (request.method === "POST") await this.schedule()
+    return response
+  }
+  async upload(grant: Grant, name: string, type: string, bytes: Uint8Array) {
+    if (this.paused || !this.valid(grant)) return { error: "Upload unavailable." }
+    const result = await this.files.upload(grant.name, name, type, bytes.length, bytes, () => this.valid(grant))
+    await this.schedule()
+    return result
+  }
+  async download(grant: Grant, id: string, offset: number) {
+    if (!this.valid(grant)) return { error: "Access revoked." }
+    const result = await this.files.inline(grant.name, { id, offset })
+    return this.valid(grant) ? result : { error: "Access revoked." }
   }
   async events(grant: Grant, method: string, params: unknown) {
     try {
@@ -141,11 +182,17 @@ export class Room extends DurableObject {
     }
   }
   private async schedule() {
-    const next = this.wake.next()
-    if (next !== null) await this.ctx.storage.setAlarm(next)
+    const next = Math.min(
+      this.wake.next() ?? Infinity,
+      this.work.next() ?? Infinity,
+      this.files.next() ?? Infinity,
+    )
+    if (Number.isFinite(next)) await this.ctx.storage.setAlarm(next)
   }
   override async alarm() {
+    this.ctx.storage.transactionSync(() => this.work.tick())
     await this.wake.flush()
+    await this.files.sweep()
     await this.schedule()
   }
 }

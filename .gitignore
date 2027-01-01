@@ -11,3 +11,9 @@ dist/
 coverage/
 .DS_Store
 *.log
+
+# Local Bellpost boards and integration state
+*.sqlite
+*.sqlite-*
+*.db
+*.db-*

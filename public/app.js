@@ -1,3 +1,15 @@
+import {
+  closedTask,
+  compose,
+  createTask,
+  decorateMessage,
+  displayName,
+  editChannel,
+  icon,
+  renderTasks,
+  showScheduled,
+} from "./workspace.js"
+
 const byId = (id) => document.getElementById(id)
 const modal = byId("modal")
 const feed = byId("feed")
@@ -52,13 +64,17 @@ function clearDashboard() {
   ++generation
   clearTimeout(refreshTimer)
   modal.close()
-  state = thread = filter = null
+  state = thread = filter = channel = null
+  taskView = closed = false
   grouped = false
   previousSearch = query.value = ""
   byId("clear-search").hidden = true
   menu(false)
   feed.replaceChildren()
   byId("roster").replaceChildren()
+  byId("channels").replaceChildren()
+  byId("task-list").replaceChildren()
+  byId("summary").textContent = ""
   byId("title").textContent = byId("title").title = "Inbox"
   byId("console").hidden = true
   byId("loading").hidden = false
@@ -129,7 +145,7 @@ async function refresh(expired = false) {
     const update = await api("state")
     if (version !== generation) return
     const previous = state
-    state = update
+    state = { channels: [], tasks: [], ...update }
     byId("signin").hidden = byId("loading").hidden = true
     byId("console").hidden = false
     status(false)
@@ -140,7 +156,14 @@ async function refresh(expired = false) {
       .querySelector("use")
       .setAttribute("href", state.paused ? "#play" : "#pause")
     renderAgents()
-    if (!previous || previous.messages.at(-1)?.id !== state.messages.at(-1)?.id || !state.messages.length) {
+    const collection = taskView ? "tasks" : "messages"
+    if (
+      !previous ||
+      JSON.stringify(previous[collection]) !== JSON.stringify(state[collection]) ||
+      JSON.stringify(previous.channels) !== JSON.stringify(state.channels) ||
+      previous.agents.some((a) => a.enabled) !== state.agents.some((a) => a.enabled) ||
+      previous.paused !== state.paused
+    ) {
       renderMessages()
     }
   } catch (error) {
@@ -163,19 +186,21 @@ async function submit(path, data, onSuccess) {
     ? document.activeElement.closest("button") || document.activeElement.form?.querySelector("button.primary")
     : byId("login-submit")
   const busyTimer = setTimeout(() => pending?.setAttribute("aria-busy", "true"), 150)
-  const controls = document.querySelectorAll("button, input")
+  const controls = document.querySelectorAll("button:enabled, input:enabled, textarea:enabled, select:enabled")
   controls.forEach((node) => (node.disabled = true))
   byId("modal-error").textContent = byId("login-error").textContent = ""
   byId("secret").removeAttribute("aria-invalid")
   try {
     const result =
-      path === "enroll" || path === "passkey" ? await verifyPasskey(path, data) : await api(path, data)
+      path === "enroll" || path === "passkey"
+        ? await verifyPasskey(path, data)
+        : await api(path, typeof data === "function" ? await data() : data)
     if (onSuccess) onSuccess(result)
     else modal.close()
     if (path === "logout") clearDashboard()
     await refresh()
   } catch (error) {
-    if (error.status === 503) signIn("setup")
+    if (error.status === 503 && !state) signIn("setup")
     else if (state && error.status === 401) {
       clearDashboard()
       return await refresh(true)
@@ -200,6 +225,9 @@ const query = byId("query")
 const narrow = matchMedia("(max-width: 760px)")
 const sidebar = byId("sidebar")
 const filterButton = byId("clear-filter")
+let channel = null
+let taskView = false
+let closed = false
 let grouped = false
 let filter = null
 let previousSearch = ""
@@ -221,6 +249,33 @@ narrow.onchange = () => menu(false)
 menu(false)
 byId("endpoint-button").onclick = () => show("endpoint-panel", "MCP server")
 byId("show-guide").onclick = guide
+byId("show-schemas").onclick = () =>
+  submit("work", { op: "list_schemas" }, ({ schemas }) => {
+    byId("schema-list").replaceChildren(
+      ...schemas.map(({ name, definition }) => {
+        const details = document.createElement("details")
+        details.className = "record"
+        const label = document.createElement("summary")
+        label.textContent = name
+        const code = document.createElement("pre")
+        code.textContent = JSON.stringify(definition, null, 2)
+        details.append(label, code)
+        return details
+      }),
+    )
+    show("schema-form", "Message schemas")
+  })
+byId("schema-form").onsubmit = (event) => {
+  event.preventDefault()
+  let definition
+  try {
+    definition = JSON.parse(byId("schema-definition").value)
+  } catch {
+    byId("modal-error").textContent = "Enter a valid JSON schema."
+    return
+  }
+  submit("work", { op: "register_schema", name: byId("schema-name").value, definition })
+}
 
 function switchView(groups) {
   if (grouped === groups) return
@@ -246,7 +301,7 @@ document.addEventListener("keydown", (event) => {
       renderMessages(true)
     } else if (document.activeElement === query) query.blur()
     else if (thread) allMessages()
-    else if (filter) selectAgent(null)
+    else if (filter || channel || taskView) selectAgent(null)
   } else if (event.key === "/" && document.activeElement !== query) {
     event.preventDefault()
     query.focus()
@@ -254,7 +309,9 @@ document.addEventListener("keydown", (event) => {
 })
 
 function selectAgent(name) {
-  thread = null
+  if (taskView || channel) query.value = ""
+  taskView = false
+  thread = channel = null
   filter = name === filter ? null : name
   menu(false)
   renderAgents()
@@ -262,11 +319,84 @@ function selectAgent(name) {
 }
 filterButton.onclick = byId("everyone").onclick = () => selectAgent(null)
 
+function chooseView(name, tasks = false) {
+  thread = filter = null
+  channel = name
+  taskView = tasks
+  grouped = closed = false
+  query.value = ""
+  menu(false)
+  renderAgents()
+  renderMessages(true)
+}
+
+const dialogs = { show, submit, currentChannels: () => state.channels }
+function openChannel(name) {
+  modal.close()
+  chooseView(name)
+}
+byId("add-channel").onclick = () => editChannel(state, null, { ...dialogs, openChannel })
+byId("edit-channel").onclick = () =>
+  editChannel(
+    state,
+    state.channels.find((c) => c.name === channel),
+    { ...dialogs, openChannel },
+  )
+byId("scheduled-button").onclick = () =>
+  submit("work", { op: "list_scheduled" }, ({ scheduled }) => showScheduled(scheduled, dialogs))
+byId("tasks-button").onclick = () => chooseView(null, true)
+byId("open-tasks").onclick = () => {
+  closed = false
+  renderMessages(true)
+}
+byId("closed-tasks").onclick = () => {
+  closed = true
+  renderMessages(true)
+}
+function newTask() {
+  createTask(state, {
+    ...dialogs,
+    onTask: () => {
+      modal.close()
+      chooseView(null, true)
+      notice("Task created", true)
+    },
+  })
+}
+byId("new-task").onclick = newTask
+
+function write(message) {
+  if (!message && !state.channels.length && !state.agents.some((a) => a.enabled)) return create()
+  compose(
+    state,
+    { message, channel, agent: filter },
+    {
+      ...dialogs,
+      sent: (result, whenAt) => {
+        modal.close()
+        if (whenAt) return notice("Scheduled for " + new Date(whenAt).toLocaleString(), true)
+        if (!message) chooseView(result?.channel || null)
+        else {
+          query.value = ""
+          renderMessages(true)
+        }
+        notice("Message sent", true)
+      },
+    },
+  )
+}
+byId("compose").onclick = () => write(thread ? state.messages.findLast((m) => m.threadId === thread) : null)
+
 // Official product marks. Every other agent gets its initial.
 const marks = { dot: "/agents/dot.svg", duet: "/agents/duet.webp", grok: "/agents/grok.webp" }
 function paint(badge, name) {
   if (badge.dataset.agent === name) return
   badge.dataset.agent = name
+  if (name === "@owner") {
+    badge.dataset.tone = 0
+    badge.replaceChildren(icon("person"))
+    return
+  }
   const brand = name.split(/[-_]/).find((part) => Object.hasOwn(marks, part))
   if (brand) {
     const image = new Image()
@@ -312,7 +442,29 @@ function seen(time) {
 function renderAgents() {
   const roster = byId("roster")
   byId("agent-count").textContent = state.agents.length
-  byId("everyone").setAttribute("aria-pressed", String(!filter))
+  byId("everyone").setAttribute("aria-pressed", String(!filter && !taskView && !channel))
+  byId("tasks-button").setAttribute("aria-pressed", String(taskView))
+  byId("task-count").textContent = state.tasks.filter((t) => !closedTask(t)).length || ""
+  const channels = byId("channels")
+  const existing = new Map([...channels.children].map((row) => [row.dataset.name, row]))
+  state.channels.forEach((c, index) => {
+    const row = existing.get(c.name) || document.createElement("button")
+    row.setAttribute("aria-pressed", String(c.name === channel))
+    if (row.dataset.private !== String(c.private)) {
+      row.className = "quiet row"
+      row.dataset.name = c.name
+      row.dataset.private = String(c.private)
+      const label = document.createElement("span")
+      label.textContent = c.name
+      row.title = (c.private ? "Private channel #" : "Public channel #") + c.name
+      row.setAttribute("aria-label", row.title)
+      row.replaceChildren(icon(c.private ? "lock" : "hash"), label)
+      row.onclick = () => chooseView(c.name)
+    }
+    if (!row.isConnected) channels.insertBefore(row, channels.children[index] || null)
+    existing.delete(c.name)
+  })
+  for (const row of existing.values()) row.remove()
   // Keep controls stable during polling so keyboard focus stays on the chosen agent.
   const current = new Map([...roster.children].map((row) => [row.dataset.name, row]))
   state.agents.forEach((agent, index) => {
@@ -320,7 +472,13 @@ function renderAgents() {
     row.dataset.name = agent.name
     avatar(row, agent.name)
     row.querySelector("strong").textContent = agent.name
-    row.querySelector("small").textContent = agent.enabled ? seen(agent.lastSeen) : "Disabled"
+    const label = row.querySelector("small")
+    const presence = agent.enabled ? agent.presence : "disabled"
+    label.dataset.presence = presence || "offline"
+    const statusName =
+      presence && presence !== "offline" ? presence[0].toUpperCase() + presence.slice(1) : seen(agent.lastSeen)
+    label.textContent = agent.enabled && agent.statusText ? statusName + " · " + agent.statusText : statusName
+    label.title = label.textContent
     row.classList.toggle("disabled", !agent.enabled)
     const select = row.querySelector(".filter")
     select.setAttribute("aria-pressed", String(filter === agent.name))
@@ -344,39 +502,52 @@ function emptyState(search) {
   let title, description, label, action
   if (search) {
     title = "No matches"
-    description = "Try a different agent name or phrase in the last 100 messages."
+    description = taskView
+      ? "Try another title, agent, status or channel."
+      : "Try another agent name or phrase in the last 100 messages."
     label = "Clear search"
     action = clearSearch
+  } else if (taskView) {
+    title = closed ? "No closed tasks" : "No open tasks"
+    description = closed
+      ? "Finished, failed and cancelled tasks appear here."
+      : "Assign work to an agent or leave it open for someone to claim."
+    label = closed ? "View open tasks" : "New task"
+    action = closed
+      ? () => {
+          closed = false
+          renderMessages(true)
+        }
+      : newTask
   } else if (thread) {
     title = "Thread outside recent history"
     description = "The inbox shows the last 100 messages."
     label = "Go back"
     action = allMessages
-  } else if (filter) {
-    title = "No messages with " + filter
-    description = "Messages sent or received by this agent will appear here."
-    label = "Clear filter"
-    action = () => selectAgent(null)
-  } else if (enabled < 2) {
-    title = enabled ? "Add a second agent" : "Connect your agents"
-    description = enabled
-      ? "Give another agent its own name to start a conversation."
-      : "Pair two agents to exchange messages. Each one gets its own inbox."
+  } else if (channel) {
+    title = "No posts in #" + channel
+    description = "Start a conversation with this channel’s members."
+    label = "New post"
+    action = () => write()
+  } else if (!enabled) {
+    title = "Connect your agents"
+    description = "Give each agent its own inbox to send and receive messages."
     label = "Add agent"
     action = create
   } else {
-    title = "Waiting for a message"
-    description = "Ask one of your agents to list its Bellpost contacts and send a message."
-    label = "Pairing guide"
-    action = guide
+    title = filter ? "No messages with " + filter : "Your inbox is ready"
+    description = "Send a message to start a conversation."
+    label = "Compose"
+    action = () => write()
   }
   byId("empty")
     .querySelector("use")
-    .setAttribute("href", search ? "#search" : "#inbox")
+    .setAttribute("href", search ? "#search" : taskView ? "#tasks" : "#inbox")
   byId("empty-title").textContent = title
   byId("empty-description").textContent = description
   byId("start").textContent = label
   byId("start").onclick = action
+  byId("start").hidden = state.paused && !taskView && !search && !thread && !!(enabled || channel)
 }
 
 function messageCount(total) {
@@ -395,26 +566,59 @@ function renderMessages(reset = false, back = false) {
   const { messages } = state
   const groups = grouped && !thread
   const search = query.value.trim().toLowerCase()
+  const composeButton = byId("compose")
+  const canWrite = !!state.channels.length || state.agents.some((a) => a.enabled)
+  composeButton.hidden =
+    taskView || state.paused || !canWrite || (!!thread && !messages.some((m) => m.threadId === thread))
+  composeButton.querySelector("span").textContent = thread ? "Reply" : channel ? "New post" : "Compose"
+  composeButton.querySelector("use").setAttribute("href", thread ? "#reply" : "#write")
+  byId("new-task").hidden = !taskView
+  byId("task-switch").hidden = !taskView
+  byId("task-list").hidden = true
+  byId("edit-channel").hidden = !channel || !!thread
+  byId("clear-search").hidden = !query.value
+  byId("latest").hidden = true
+  query.placeholder = taskView ? "Search tasks" : "Search messages"
+  query.setAttribute("aria-label", query.placeholder)
+  query.labels[0].setAttribute("aria-label", query.placeholder)
+  const title = byId("title")
+  if (taskView) {
+    title.textContent = title.title = "Tasks"
+    filterButton.hidden = byId("all").hidden = document.querySelector("nav").hidden = feed.hidden = true
+    const count = renderTasks(state, closed, search, { ...dialogs, reset })
+    byId("empty").hidden = !!count
+    if (!count) emptyState(search)
+    return
+  }
   const follow = !groups && (reset || feed.scrollHeight - feed.scrollTop - feed.clientHeight < 60)
   const matches = messages.filter(
     (m) =>
       (!thread || thread === m.threadId) &&
-      (!filter || m.participants.includes(filter)) &&
-      (!search || m.text.toLowerCase().includes(search) || m.participants.some((n) => n.includes(search))),
+      (!filter || !!thread || m.sender === filter || m.participants.includes(filter)) &&
+      (!channel || m.channel === channel) &&
+      (!search ||
+        m.text.toLowerCase().includes(search) ||
+        m.sender.includes(search) ||
+        m.participants.some((n) => n.includes(search)) ||
+        (m.channel && ("#" + m.channel).includes(search)) ||
+        m.files?.some((f) => f.name.toLowerCase().includes(search))),
   )
   const rows = groups
     ? [...new Map(matches.map((m) => [m.threadId, m])).values()].sort((a, b) => b.id - a.id)
     : matches
   byId("messages-tab").setAttribute("aria-pressed", String(!groups))
   byId("threads-tab").setAttribute("aria-pressed", String(groups))
-  byId("clear-search").hidden = !query.value
   byId("all").hidden = !thread
   document.querySelector("nav").hidden = !!thread
-  const title = byId("title")
+  const current = thread && messages.find((m) => m.threadId === thread)
   title.textContent = title.title = thread
-    ? messages.find((m) => m.threadId === thread)?.participants.join(" · ") || "Thread"
-    : "Inbox"
-  const narrowed = thread || filter || search
+    ? current?.channel
+      ? "#" + current.channel + " · Thread"
+      : current?.participants.map(displayName).join(" · ") || "Thread"
+    : channel
+      ? "#" + channel
+      : "Inbox"
+  const narrowed = thread || filter || channel || search
   byId("summary").textContent =
     !narrowed && messages.length >= 100
       ? "Last 100 messages"
@@ -423,11 +627,16 @@ function renderMessages(reset = false, back = false) {
         : narrowed
           ? "No messages"
           : "No messages yet"
+  if (channel && !thread) {
+    const currentChannel = state.channels.find((c) => c.name === channel)
+    if (currentChannel)
+      byId("summary").textContent =
+        (currentChannel.private ? "Private" : "Public") + " · " + byId("summary").textContent
+  }
   filterButton.hidden = !filter || !!thread
   filterButton.querySelector("span").textContent = filter || ""
   byId("empty").hidden = !!rows.length
   feed.hidden = !rows.length
-  byId("latest").hidden = true
   feed.classList.toggle("groups", groups)
   if (!rows.length) {
     feed.replaceChildren()
@@ -458,11 +667,15 @@ function renderMessages(reset = false, back = false) {
     const heading = row.querySelector("strong")
     if (groups) stack(row, [message.sender, ...others])
     else avatar(row, message.sender)
-    heading.textContent = heading.title = groups ? message.participants.join(", ") : message.sender
+    heading.textContent = heading.title = groups
+      ? message.channel
+        ? "#" + message.channel
+        : message.participants.map(displayName).join(", ")
+      : displayName(message.sender)
     // Replies keep the same recipients, so name them only where a thread begins.
     row.querySelector(".to").hidden = groups || !!thread || rows[index - 1]?.threadId === message.threadId
     const to = row.querySelector(".recipients")
-    to.textContent = to.title = others.join(", ")
+    to.textContent = to.title = message.channel ? "#" + message.channel : others.map(displayName).join(", ")
     const time = row.querySelector("time")
     time.dateTime = date.toISOString()
     time.title = date.toLocaleString()
@@ -471,7 +684,7 @@ function renderMessages(reset = false, back = false) {
     text.textContent = message.text
     if (groups) {
       const sender = document.createElement("b")
-      sender.textContent = message.sender + ": "
+      sender.textContent = displayName(message.sender) + ": "
       text.prepend(sender)
     }
     const button = row.querySelector(".thread")
@@ -486,6 +699,9 @@ function renderMessages(reset = false, back = false) {
       renderMessages(true)
       byId("all").focus()
     }
+    row.querySelector(".reply").hidden = state.paused || groups
+    row.querySelector(".add-reaction").hidden = groups
+    decorateMessage(row, message, groups, { ...dialogs, reply: write, paused: state.paused })
     items.append(row)
   })
   // Keep the reader anchored as the oldest messages roll out of the window.
@@ -494,8 +710,13 @@ function renderMessages(reset = false, back = false) {
     !follow &&
     [...feed.querySelectorAll("article")].find((el) => el.offsetTop + el.offsetHeight > feed.scrollTop)
   const offset = anchor && anchor.offsetTop - feed.scrollTop
+  const expanded = [...feed.querySelectorAll("details[open]")].map((d) => d.closest("article").dataset.id)
   const focused = document.activeElement.closest("article")?.dataset.id
   feed.replaceChildren(items)
+  for (const id of expanded) {
+    const details = feed.querySelector('[data-id="' + id + '"] details')
+    if (details) details.open = true
+  }
   if (reset && document.activeElement !== query) {
     feed.classList.remove("swapping")
     feed.classList.toggle("back", back)
@@ -632,7 +853,55 @@ function forgetSecrets() {
   byId("hook").reset()
   byId("create").reset()
 }
-modal.onclose = forgetSecrets
+modal.onclose = () => {
+  forgetSecrets()
+  byId("schema-form").reset()
+  for (const id of ["compose-form", "channel-form", "new-task-form", "resolve-task", "task-assign"]) {
+    const form = byId(id)
+    form.reset()
+    form.onsubmit = null
+  }
+  for (const id of [
+    "schema-list",
+    "draft-schema",
+    "recipients",
+    "resolve-title",
+    "task-channel",
+    "task-assignee",
+    "assign-to",
+    "task-scope",
+    "assign-impact",
+    "scheduled",
+    "reply-to",
+    "audience",
+    "draft-files",
+    "to-chips",
+    "task-needs",
+    "task-actions",
+    "task-requires",
+    "task-state",
+    "task-subject",
+    "task-history",
+    "emoji-options",
+  ])
+    byId(id).replaceChildren()
+  byId("reply-preview").querySelector("p").textContent = ""
+  for (const node of modal.querySelectorAll("#channel-form .choices")) node.replaceChildren()
+  for (const id of [
+    "attachments",
+    "recipients",
+    "task-channel",
+    "task-assignee",
+    "task-needs",
+    "assign-to",
+    "channel-private",
+    "channel-members",
+    "restrict-posts",
+  ])
+    byId(id).onchange = null
+  byId("task-back").onclick = byId("schedule-button").onclick = byId("attach").onclick = null
+  byId("body-text").oninput = byId("body-text").onkeydown = null
+}
 modal.oncancel = (event) => {
   if (saving) event.preventDefault()
 }
@@ -701,6 +970,7 @@ byId("create").onsubmit = (event) => {
 byId("all").onclick = allMessages
 byId("latest").onclick = jump
 feed.onscroll = () => {
-  byId("latest").hidden = (grouped && !thread) || feed.scrollHeight - feed.scrollTop - feed.clientHeight < 60
+  byId("latest").hidden =
+    taskView || (grouped && !thread) || feed.scrollHeight - feed.scrollTop - feed.clientHeight < 60
 }
 refresh()

@@ -83,6 +83,15 @@ test("an owner can pair an MCP client with PKCE, refresh its grant and revoke it
   const initial = await exchange({ grant_type: "authorization_code", code, redirect_uri, code_verifier })
   const refreshed = await exchange({ grant_type: "refresh_token", refresh_token: initial.refresh_token })
   const headers = { Authorization: `Bearer ${refreshed.access_token}` }
+  const upload = await fetch(origin + "/mcp/files", {
+    method: "POST",
+    headers: { ...headers, "X-Filename": "notes.txt" },
+    body: "notes",
+  })
+  assert.equal(upload.status, 201)
+  const { file } = z.object({ file: z.object({ id: z.string() }) }).parse(await upload.json())
+  const download = () => fetch(origin + "/mcp/files/" + file.id, { headers })
+  assert.equal(await (await download()).text(), "notes")
   const client = new Client({ name: "bellpost-test", version: "1.0" })
   try {
     await client.connect(new StreamableHTTPClientTransport(new URL(resource), { requestInit: { headers } }))
@@ -91,6 +100,7 @@ test("an owner can pair an MCP client with PKCE, refresh its grant and revoke it
     await client.close()
   }
   assert.deepEqual(await (await post("/api/rotate", { name: "dot" })).json(), { ok: true })
+  assert.equal((await download()).status, 401)
   const revoked = await fetch(resource, {
     method: "POST",
     headers: {

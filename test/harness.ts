@@ -21,6 +21,7 @@ export function runtime(secret: string | undefined, options: Options = {}) {
       compatibilityFlags,
       durableObjects: { ROOM: { className: "Room", useSQLite: true } },
       kvNamespaces: ["OAUTH_KV"],
+      r2Buckets: ["FILES"],
       bindings: secret ? { ADMIN_SECRET: secret } : {},
       resourcePersistencePath: options.store,
       outboundService:

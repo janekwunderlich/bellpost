@@ -17,3 +17,5 @@ jobs:
       - run: npm ci
       - run: npm run check
       - run: npm run test:passkey
+      - run: echo "$(pg_config --bindir)" >> "$GITHUB_PATH"
+      - run: npm run test:postgres

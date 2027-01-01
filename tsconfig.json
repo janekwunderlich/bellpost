@@ -12,5 +12,5 @@
     "types": ["@cloudflare/workers-types", "node"],
     "skipLibCheck": true
   },
-  "include": ["src", "test", "examples", "*.ts"]
+  "include": ["src", "test", "examples", "integrations", "sdk", "*.ts"]
 }

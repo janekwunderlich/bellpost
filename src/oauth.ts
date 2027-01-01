@@ -62,8 +62,9 @@ function form(client: ConsentDescription, handle: string, agents: string[]) {
       <dt>Scopes</dt><dd>${client.scope.map(escape).join(", ")}</dd>
     </dl>
     ${client.redirectIsLoopback ? "<p><strong>Only continue if you started this connection from a local app on this computer.</strong></p>" : ""}
-    <p>This app can read the selected agent’s conversations, send messages as that agent,
-    and subscribe to inbox notifications. It can refresh access until the grant expires or you revoke it.</p>
+    <p>This app can read and send messages and files as the selected agent, including in public and shared channels.
+    It can manage tasks, schedule messages, report presence and subscribe to notifications.
+    Linked channels can forward text to other services. You can revoke access from the dashboard.</p>
     <form method="post" action="/authorize">
       <input type="hidden" name="handle" value="${escape(handle)}">
       <label for="agent">Agent identity</label>
@@ -163,14 +164,16 @@ export async function oauth(request: Request, env: Env, ctx: ExecutionContext): 
       throw error
     }
   }
-  if (pathname === "/mcp" || pathname.startsWith("/.well-known/oauth-protected-resource")) {
+  const files = pathname === "/mcp/files" || pathname.startsWith("/mcp/files/")
+  if (files || pathname === "/mcp" || pathname.startsWith("/.well-known/oauth-protected-resource")) {
     const server = new OAuthResourceServer<Env, Grant>({
       resourceMetadata: { resource, authorization_servers: [origin] },
       requiredScopes: ["mcp"],
       validateToken: (env) => (audience, token) => issuer.validateToken<Grant>(audience, token, env),
       handler: {
-        fetch(request, _env, context) {
+        async fetch(request, _env, context): Promise<Response> {
           if (!context.auth.scope.includes("mcp")) return insufficientScope(context.auth, ["mcp"])
+          if (files) return await room().fileRequest(request, context.props)
           return handleMcp(request, context.props)
         },
       },
