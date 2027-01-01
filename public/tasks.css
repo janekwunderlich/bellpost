@@ -1,0 +1,37 @@
+.message-actions .task-link {
+  height: 30px;
+  padding: 0 8px;
+  color: var(--muted);
+  font-size: 12px;
+  gap: 6px;
+}
+.message-actions .task-link svg { width: 15px }
+.groups .task-link { position: relative }
+.task-tools { display: flex; gap: 6px; flex-wrap: wrap; margin: 16px 0 0 }
+.task-tools button { height: 34px; padding: 0 12px }
+.task-tools svg { width: 15px }
+#task-history:empty, #current-labels:empty { display: none }
+#current-labels { margin-bottom: 14px }
+#task-source { border-left: 2px solid var(--edge); padding-left: 12px; font-size: 13px }
+#discussion-title { font-size: 16px; font-weight: 560; letter-spacing: -.01em; margin-bottom: 12px }
+#discussion-posts {
+  list-style: none;
+  max-height: min(50dvh, 540px);
+  padding: 0;
+  margin: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  border-block: 1px solid var(--line);
+}
+#discussion-posts li { padding: 12px 0 }
+#discussion-posts li + li { border-top: 1px solid var(--line) }
+#discussion-posts strong { font-weight: 570; font-size: 14px }
+#discussion-posts time { margin-left: 10px; color: var(--muted); font-size: 12px }
+#discussion-posts p { color: var(--text); white-space: pre-wrap; margin: 4px 0 0 }
+#discussion-posts li > a { display: block; color: var(--accent); margin-top: 6px; font-size: 13px }
+#discussion-reply svg { width: 16px }
+@media (max-width: 420px) {
+  .task-tools button { padding: 0 10px; font-size: 12px }
+  #task-thread { flex: 1 0 100% }
+}

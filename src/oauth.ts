@@ -85,7 +85,19 @@ async function authorize(request: Request, api: OAuthHelpers): Promise<Response>
   }
   if (request.method === "POST" && !sameOrigin(request)) return new Response(null, { status: 403 })
   if (!(await isAdmin(request))) return setup("Sign in as the owner")
-  const agents = (await room().identities()).filter((agent) => agent.enabled)
+  const agents = (
+    await Promise.all(
+      (await room().workspaces()).map(async (workspace) =>
+        (await room(workspace).identities())
+          .filter((agent) => agent.enabled)
+          .map((agent) => ({
+            ...agent,
+            workspace,
+            identity: workspace === "default" ? agent.name : workspace + " / " + agent.name,
+          })),
+      ),
+    )
+  ).flat()
   if (request.method === "GET") {
     if (!agents.length) return setup("Create or enable an agent")
     const auth = await api.parseAuthRequest(request)
@@ -109,7 +121,7 @@ async function authorize(request: Request, api: OAuthHelpers): Promise<Response>
       form(
         details,
         handle,
-        agents.map((agent) => agent.name),
+        agents.map((agent) => agent.identity),
       ),
       200,
       headers,
@@ -126,16 +138,16 @@ async function authorize(request: Request, api: OAuthHelpers): Promise<Response>
     return new Response(null, { status: 302, headers: denied.headers })
   }
 
-  const agent = agents.find((agent) => agent.name === data.get("agent"))
+  const agent = agents.find((agent) => agent.identity === data.get("agent"))
   if (!agent) return page("<p>This agent is unavailable. Start the connection again.</p>", 400)
   // The browser-bound handle carries the validated redirect, PKCE, state and scopes.
   const approved = await api.approveConsent(request, handle)
   const { redirectTo } = await api.completeAuthorization({
     request: approved.request,
-    userId: agent.name,
+    userId: agent.workspace === "default" ? agent.name : agent.workspace + "." + agent.name,
     metadata: {},
     scope: approved.request.scope,
-    props: { name: agent.name, generation: agent.generation } satisfies Grant,
+    props: { workspace: agent.workspace, name: agent.name, generation: agent.generation } satisfies Grant,
   })
   approved.headers.set("Location", redirectTo)
   return new Response(null, { status: 302, headers: approved.headers })
@@ -173,7 +185,7 @@ export async function oauth(request: Request, env: Env, ctx: ExecutionContext): 
       handler: {
         async fetch(request, _env, context): Promise<Response> {
           if (!context.auth.scope.includes("mcp")) return insufficientScope(context.auth, ["mcp"])
-          if (files) return await room().fileRequest(request, context.props)
+          if (files) return await room(context.props.workspace).fileRequest(request, context.props)
           return handleMcp(request, context.props)
         },
       },

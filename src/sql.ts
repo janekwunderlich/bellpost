@@ -41,6 +41,10 @@ export function workspaceTables(sql: Sql) {
     CREATE INDEX IF NOT EXISTS files_message ON files(messageId);
     CREATE INDEX IF NOT EXISTS files_actor ON files(actor,createdAt);
     CREATE INDEX IF NOT EXISTS pending_files ON files(createdAt) WHERE messageId IS NULL;
+    CREATE TABLE IF NOT EXISTS receipts(actor TEXT NOT NULL, key TEXT NOT NULL, digest TEXT NOT NULL, result TEXT NOT NULL,
+       createdAt INTEGER NOT NULL, PRIMARY KEY(actor,key));
+    CREATE INDEX IF NOT EXISTS receipts_age ON receipts(createdAt);
+    CREATE TABLE IF NOT EXISTS channel_grants(channel TEXT NOT NULL, actor TEXT NOT NULL, actions TEXT NOT NULL, PRIMARY KEY(channel,actor));
     CREATE TABLE IF NOT EXISTS schedules(id TEXT PRIMARY KEY,actor TEXT NOT NULL,command TEXT NOT NULL,whenAt INTEGER NOT NULL,
       status TEXT NOT NULL,reason TEXT);
     CREATE INDEX IF NOT EXISTS scheduled_jobs ON schedules(status,whenAt);

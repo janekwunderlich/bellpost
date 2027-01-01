@@ -4,19 +4,12 @@ import { DatabaseSync } from "node:sqlite"
 import { z } from "zod"
 import { Bellpost } from "../sdk/index.ts"
 import { destination, Provider } from "./providers.ts"
+import { SlackSync, type BridgeClient, channelMessage } from "./changes.ts"
 
 const agent = z.string().regex(/^[a-z][a-z0-9_-]{0,31}$/)
 const info = z.object({ me: agent, paused: z.boolean() })
 const page = z.object({
-  messages: z.array(
-    z.object({
-      id: z.number().int().positive(),
-      sender: z.string(),
-      threadId: z.uuid(),
-      channel: agent,
-      text: z.string(),
-    }),
-  ),
+  messages: channelMessage.array(),
   nextAfter: z.number().int().nullable(),
 })
 const cursor = z.object({ last: z.number(), sending: z.number().nullable(), thread: z.string().nullable() })
@@ -28,13 +21,14 @@ const queued = z.object({
   thread: z.string().nullable(),
 })
 
-/** A single process owns one mapping. It never sends DMs, attachments, or thread history. */
+/** A single process owns one mapping. It skips DMs and existing channel history. */
 export class Bridge {
+  private readonly slack: SlackSync
   private self = ""
   private remote = ""
   constructor(
     private readonly db: DatabaseSync,
-    private readonly client: Pick<Bellpost, "call">,
+    private readonly client: BridgeClient,
     private readonly provider: Provider,
     private readonly channel: string,
   ) {
@@ -51,10 +45,11 @@ export class Bridge {
       CREATE INDEX IF NOT EXISTS initial ON deliveries(root) WHERE reply=0;
       CREATE INDEX IF NOT EXISTS pending ON deliveries(reply) WHERE text IS NOT NULL;
     `)
+    this.slack = new SlackSync(db, provider, client, channel)
   }
 
   private async read(after: number) {
-    const result = page.parse(await this.client.call("read_channel", { channel: this.channel, after }))
+    const result = page.parse(await this.client.raw("read_channel", { channel: this.channel, after }))
     let previous = after
     for (const message of result.messages) {
       if (message.channel !== this.channel || message.id <= previous) throw new Error("Unexpected channel page")
@@ -65,8 +60,8 @@ export class Bridge {
     return result
   }
 
-  async start(origin: string) {
-    this.self = info.parse(await this.client.call("list_agents")).me
+  async start(origin: string, workspace = "default") {
+    this.self = info.parse(await this.client.raw("list_agents")).me
     this.remote = await this.provider.identity()
     const identity = JSON.stringify([
       new URL(origin).origin,
@@ -74,6 +69,7 @@ export class Bridge {
       this.channel,
       this.provider.key,
       this.remote,
+      ...(workspace === "default" ? [] : [workspace]),
     ])
     const existing = this.db.prepare("SELECT identity FROM link").get()
     if (existing) {
@@ -98,6 +94,7 @@ export class Bridge {
       if (Number(backlog?.n) >= 1000) return { status: 503 }
       // Only follow conversations that started after setup. Don't retain unrelated comments.
       if (
+        !event.slack?.change &&
         event.reply &&
         !this.db
           .prepare(
@@ -106,9 +103,17 @@ export class Bridge {
           .get(event.root, event.root)
       )
         return { status }
-      this.db
-        .prepare("INSERT OR IGNORE INTO deliveries(id,root,reply,text) VALUES(?,?,?,?)")
-        .run(event.id, event.root, Number(event.reply), event.text)
+      if (
+        event.slack?.change &&
+        !this.db.prepare("SELECT id FROM deliveries WHERE id=?").get(event.slack.original)
+      )
+        return { status }
+      this.transaction(() => {
+        this.db
+          .prepare("INSERT INTO deliveries(id,root,reply,text) VALUES(?,?,?,?)")
+          .run(event.id, event.root, Number(event.reply), event.text)
+        if (event.slack) this.slack.queue(event.id, event.slack)
+      })
     }
     return { status, challenge }
   }
@@ -131,11 +136,16 @@ export class Bridge {
   skip(id: string) {
     if (this.pendingDelivery !== id) throw new Error("Unknown delivery")
     const current = this.db.prepare("SELECT root,reply FROM deliveries WHERE id=?").get(id)
-    if (current?.reply === 0)
+    if (current?.reply === 0 && !this.slack.get(id)?.change)
       this.db
         .prepare("UPDATE deliveries SET text=NULL WHERE root=? AND text IS NOT NULL AND reply=1")
         .run(z.string().parse(current.root))
+    this.clear(id)
+  }
+
+  private clear(id: string) {
     this.db.prepare("UPDATE deliveries SET text=NULL WHERE id=?").run(id)
+    this.slack.discard()
   }
 
   private async importMessages() {
@@ -148,7 +158,8 @@ export class Bridge {
         .get()
       if (!row) break
       const item = queued.parse(row)
-      if (item.reply && !item.thread) throw new Error("Missing thread")
+      const meta = this.slack.get(item.id)
+      if (!meta?.change && item.reply && !item.thread) throw new Error("Missing thread")
       if (!(await this.provider.inScope(item.root))) {
         this.db.prepare("UPDATE deliveries SET text=NULL WHERE root=?").run(item.root)
         continue
@@ -158,13 +169,21 @@ export class Bridge {
         createHash("sha256")
           .update(JSON.stringify([this.provider.key, this.channel, item.id]))
           .digest("hex")
+      if (meta?.change) {
+        await this.slack.update(meta, item.text, requestId)
+        this.clear(item.id)
+        continue
+      }
+      const files = meta ? await this.slack.upload(item.id, meta, requestId) : undefined
+      const body = { requestId, text: item.text, noSync: true, ...(files ? { files } : {}) }
       const result = item.thread
-        ? await this.client.call("reply", { threadId: item.thread, requestId, text: item.text })
-        : await this.client.call("send_message", { channel: this.channel, requestId, text: item.text })
+        ? await this.client.raw("reply", { threadId: item.thread, ...body })
+        : await this.client.raw("send_message", { channel: this.channel, ...body })
       const { message } = z.object({ message: z.object({ threadId: z.uuid() }) }).parse(result)
       this.transaction(() => {
         if (!item.thread) this.db.prepare("INSERT INTO threads VALUES (?,?)").run(item.root, message.threadId)
-        this.db.prepare("UPDATE deliveries SET text=NULL WHERE id=?").run(item.id)
+        if (meta) this.slack.imported(meta, result)
+        this.clear(item.id)
       })
     }
   }
@@ -175,7 +194,7 @@ export class Bridge {
 
   // A provider accepting a POST and dropping the response is indistinguishable
   // from failure. Preserve the in-flight marker until a human reconciles it.
-  settle(id: number, root: string) {
+  settle(id: number, root: string, record?: () => void) {
     const { sending, thread } = this.progress
     if (!thread || sending !== id) throw new Error("No matching pending post")
     if (root === "retry") {
@@ -187,6 +206,7 @@ export class Bridge {
       const mapped = this.db.prepare("SELECT root FROM threads WHERE thread=?").get(thread)
       if (mapped && mapped.root !== root) throw new Error("Thread is already linked")
       if (!mapped) this.db.prepare("INSERT INTO threads VALUES(?,?)").run(root, thread)
+      record?.()
       this.db.prepare("UPDATE link SET last=?,sending=NULL,thread=NULL").run(id)
     })
   }
@@ -198,13 +218,23 @@ export class Bridge {
     for (const msg of batch.messages) {
       const root = this.db.prepare("SELECT root FROM threads WHERE thread=?").get(msg.threadId)?.root
       const parent = root === undefined ? undefined : z.string().parse(root)
-      if (msg.sender === this.self || (parent && !(await this.provider.inScope(parent)))) {
+      if (
+        msg.noSync ||
+        !this.provider.forward(msg.labels) ||
+        msg.deleted ||
+        msg.sender === this.self ||
+        (parent && !(await this.provider.inScope(parent)))
+      ) {
         this.db.prepare("UPDATE link SET last=?").run(msg.id)
         continue
       }
       this.db.prepare("UPDATE link SET sending=?,thread=?").run(msg.id, msg.threadId)
-      this.settle(msg.id, await this.provider.post(msg.sender, msg.text, parent))
-      await this.client.call("acknowledge", { ids: [msg.id] })
+      const result = await this.provider.publish(msg.sender, msg.text, parent)
+      const files = await this.slack.publishFiles(msg, result.root)
+      this.settle(msg.id, result.root, () => {
+        if (result.ts) this.slack.published(msg, result.ts, files)
+      })
+      await this.client.raw("acknowledge", { ids: [msg.id] })
       // Limit automated posts to one per poll. This also refreshes access and
       // pause checks before the next send.
       break
@@ -212,13 +242,14 @@ export class Bridge {
   }
 
   async sync() {
-    const state = info.parse(await this.client.call("list_agents"))
+    const state = info.parse(await this.client.raw("list_agents"))
     if (state.me !== this.self || state.paused) return
     // A blocked inbound thread shouldn't stop exports of other threads.
     try {
       await this.importMessages()
     } finally {
       await this.exportMessages()
+      await this.slack.exportChanges()
     }
   }
 }
@@ -247,6 +278,9 @@ async function main() {
   const settings = destination.parse({
     provider: env.BRIDGE_PROVIDER,
     target: env.BRIDGE_TARGET,
+    forwardLabel: env.BRIDGE_FORWARD_LABEL,
+    changes: env.BRIDGE_SLACK_CHANGES === "1",
+    files: env.BRIDGE_SLACK_FILES === "1",
     token: env.BRIDGE_TOKEN,
     signingSecret: env.BRIDGE_SIGNING_SECRET,
   })
@@ -267,9 +301,9 @@ async function main() {
     .parse(env)
   process.umask(0o077)
   const db = new DatabaseSync(file)
-  const client = new Bellpost(origin, token)
+  const client = new Bellpost(origin, token, env.BELLPOST_WORKSPACE)
   const bridge = new Bridge(db, client, new Provider(settings), channel)
-  await bridge.start(origin)
+  await bridge.start(origin, env.BELLPOST_WORKSPACE)
   const [action, id, root] = process.argv.slice(2)
   if (action) {
     if (action === "--skip" && id && !root) bridge.skip(id)

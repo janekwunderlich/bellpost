@@ -1,19 +1,46 @@
 import { DatabaseSync } from "node:sqlite"
-import postgres from "postgres"
-import { z } from "zod"
-import { agentName, channelInput } from "../src/channels"
-import { registerSchema } from "../src/structured"
-import { operations } from "../src/tools"
-import { agentCommand, Workspace } from "../src/workspace"
+import { agentName } from "../src/channels"
+import { BellpostError, decode, type Arguments, type Output, type ToolName } from "../src/protocol"
 import { owner, type Sql } from "../src/sql"
-import type { Output } from "./index"
+import { type Backend, engine, type Fields } from "./storage-engine"
+
+// A trusted process controls identity selection here. This is not an HTTP handler.
+function board(backend: Backend) {
+  const command = async (actor: string, tool: string, args: Fields = {}) => {
+    const result = await backend.run({ actor, tool, args })
+    if (typeof result.error === "string")
+      throw new BellpostError({
+        code: typeof result.code === "string" ? result.code : "rejected",
+        message: result.error,
+      })
+    return result
+  }
+  return {
+    admin: (tool: string, args?: Fields) => command(owner, tool, args),
+    agent(name: string) {
+      const actor = agentName.parse(name)
+      const raw = (tool: string, args?: Fields) => command(actor, tool, args)
+      return {
+        raw,
+        async call<K extends Exclude<ToolName, "upload_file" | "read_file">>(
+          tool: K,
+          ...args: Arguments<K>
+        ): Promise<Output<K>> {
+          return decode(tool, await raw(tool, args[0]))
+        },
+      }
+    },
+    tick: () => command(owner, "tick"),
+    close: backend.close,
+  }
+}
 
 function connection(db: DatabaseSync): Sql {
   return {
     exec<T extends Record<string, SqlStorageValue>>(query: string, ...bindings: SqlStorageValue[]) {
       let rows: T[] = []
       let rowsWritten = 0
-      if (query.trimStart().startsWith("CREATE TABLE")) db.exec(query)
+      if (query.trimStart().startsWith("CREATE ")) db.exec(query)
       else {
         const statement = db.prepare(query)
         const args = bindings.map((value) => (value instanceof ArrayBuffer ? new Uint8Array(value) : value))
@@ -32,104 +59,38 @@ function connection(db: DatabaseSync): Sql {
     },
   }
 }
-type Run = (db: DatabaseSync) => Output
-type Backend = { transaction: (run: Run) => Promise<Output>; close: () => Promise<void> }
-
-// A trusted process controls identity selection here. This is not an HTTP handler.
-function board(backend: Backend) {
-  const command = async (actor: string, tool: string, args: Output = {}) => {
-    const result = await backend.transaction((db) => {
-      const sql = connection(db)
-      const work = new Workspace(sql, {
-        enqueue() {
-          /* Embedded clients poll their inbox. */
-        },
-      })
-      work.tick()
-      if (actor === owner) {
-        if (tool === "add_agent") {
-          const { name } = z.strictObject({ name: agentName }).parse(args)
-          if (sql.exec("SELECT name FROM agents WHERE enabled=1").toArray().length >= 32)
-            return { error: "Agent limit reached." }
-          return sql.exec("INSERT OR IGNORE INTO agents(name) VALUES(?)", name).rowsWritten
-            ? { ok: true }
-            : { error: "Name already taken." }
-        }
-        if (tool === "channel") return work.run(actor, channelInput.parse({ ...args, op: tool }))
-        if (tool === "register_schema") return work.run(actor, registerSchema.parse({ ...args, op: tool }))
-        if (tool === "tick") return { ok: true }
-      }
-      const operation = operations.find((row) => row.name === tool)
-      if (!operation) throw new Error("Unknown embedded tool.")
-      return work.run(actor, agentCommand.parse({ ...args, op: operation.op }))
-    })
-    if (typeof result.error === "string") throw new Error(result.error)
-    return result
-  }
-  return {
-    admin: (tool: string, args?: Output) => command(owner, tool, args),
-    agent(name: string) {
-      const actor = agentName.parse(name)
-      return { call: (tool: string, args?: Output) => command(actor, tool, args) }
-    },
-    tick: () => command(owner, "tick"),
-    close: backend.close,
-  }
-}
 
 export function sqlite(path = ":memory:") {
   const db = new DatabaseSync(path)
   db.exec("PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON")
-  return board({
-    async transaction(run) {
-      db.exec("BEGIN IMMEDIATE")
-      try {
-        const result = run(db)
-        db.exec("COMMIT")
-        return result
-      } catch (error) {
-        db.exec("ROLLBACK")
-        throw error
-      }
-    },
-    async close() {
-      db.close()
-    },
-  })
-}
-
-// Postgres is the durable source of truth. A per-workspace row lock serializes
-// writers across processes. SQLite runs the same rules as the Worker in memory.
-export async function postgresBoard(url: string, name = "default") {
-  const sql = postgres(url, { max: 4, onnotice: () => {} })
+  function transaction<T>(run: () => T) {
+    db.exec("BEGIN IMMEDIATE")
+    try {
+      const result = run()
+      db.exec("COMMIT")
+      return result
+    } catch (error) {
+      db.exec("ROLLBACK")
+      throw error
+    }
+  }
   try {
-    await sql`CREATE TABLE IF NOT EXISTS bellpost_workspaces(
-    name TEXT PRIMARY KEY, snapshot BYTEA, updated_at TIMESTAMPTZ NOT NULL DEFAULT now())`
-    await sql`INSERT INTO bellpost_workspaces(name) VALUES(${name}) ON CONFLICT DO NOTHING`
+    const execute = transaction(() => engine(connection(db)))
+    return board({
+      async run(request) {
+        return transaction(() => execute(request))
+      },
+      async close() {
+        db.close()
+      },
+    })
   } catch (error) {
-    await sql.end()
+    db.close()
     throw error
   }
-  return board({
-    transaction: (run) =>
-      sql.begin(async (tx) => {
-        const [row] = await tx<
-          { snapshot: Buffer | null }[]
-        >`SELECT snapshot FROM bellpost_workspaces WHERE name=${name} FOR UPDATE`
-        if (!row) throw new Error("Workspace unavailable.")
-        const db = new DatabaseSync(":memory:")
-        try {
-          if (row.snapshot) db.deserialize(row.snapshot)
-          db.exec("PRAGMA foreign_keys=ON")
-          const result = run(db)
-          const bytes = Buffer.from(db.serialize())
-          if (!row.snapshot?.equals(bytes))
-            await tx`UPDATE bellpost_workspaces SET snapshot=${bytes},updated_at=now() WHERE name=${name}`
-          return result
-        } finally {
-          db.close()
-        }
-      }),
-    close: () => sql.end(),
-  })
+}
+
+export async function postgresBoard(url: string, name = "default", options: { importLegacy?: boolean } = {}) {
+  const { connect } = await import("./storage-postgres")
+  return board(await connect(url, name, options.importLegacy === true))
 }

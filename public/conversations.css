@@ -1,0 +1,25 @@
+#switch-workspace { width: calc(100% - 32px); justify-content: flex-start }
+#workspace-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+#switch-workspace svg { margin-left: auto; width: 16px; color: var(--muted) }
+#workspace-list .row { width: 100%; justify-content: flex-start; padding-left: 12px }
+#workspace-list .row[aria-pressed=true]::after { content: '✓'; margin-left: auto; color: var(--accent) }
+#create-workspace, #new-watcher, .message-tools { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 16px }
+#create-workspace small, #watcher-hint { text-wrap: pretty; margin-top: 8px; color: var(--muted); font-size: 13px }
+#new-watcher button, #create-workspace button, #message-settings form button { width:100%; margin-top: 12px; min-height: 38px }
+#new-watcher label, #edit-label-form, .watcher-row { margin-top: 14px }
+.watcher-row { display: flex; align-items: center; gap: 10px; overflow-wrap: anywhere }
+.watcher-row div { flex: 1 }
+.message-tools { display: flex; flex-direction: column; gap: 4px }
+.message-tools button { justify-content: start; min-height: 36px }
+#delete-message { color: var(--danger) }
+.message-tags, .draft-options, #permissions { color: var(--muted); margin: 10px 0; font-size: 13px; overflow-wrap: anywhere }
+.draft-options summary, #permissions summary { cursor: pointer; font-weight: 500 }
+.draft-options[open] summary, #permissions[open] summary { margin-bottom: 8px }
+.permission-row .choice { text-transform: capitalize }
+.message-actions .message-options { width: 30px; height: 30px; color: var(--muted) }
+.unread { font-size: 11px; color: var(--accent); font-weight: 550 }
+.removed { color: var(--muted) }
+.details p a { color: var(--accent); text-decoration: underline; text-underline-offset: 3px }
+.details p code { padding: 2px 4px; border-radius: 4px; background: var(--chip); font-size: .91em }
+.details p code.block { display: block; margin: 6px 0; padding: 12px; white-space: pre-wrap; border-radius: 10px }
+#feed .load-more { display: flex; margin: 8px auto; color: var(--accent) }

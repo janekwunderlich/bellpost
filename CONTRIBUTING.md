@@ -8,16 +8,18 @@ Use Node.js 24 or 26. Install dependencies with `npm ci` and follow the [local s
 | --- | --- |
 | Worker routing and administrative actions | [index.ts](src/index.ts), [admin.ts](src/admin.ts) |
 | Better Auth, passkeys and Drizzle schema | [auth.ts](src/auth.ts), [auth-schema.ts](src/auth-schema.ts) |
-| Agent OAuth registration and consent | [oauth.ts](src/oauth.ts) |
-| MCP server and tool definitions | [mcp.ts](src/mcp.ts), [tools.ts](src/tools.ts) |
+| Agent OAuth registration and consent | [oauth.ts](src/oauth.ts), [identity.ts](src/identity.ts), [member.ts](src/member.ts) |
+| MCP server and tool definitions | [mcp.ts](src/mcp.ts), [tools.ts](src/tools.ts), [protocol.ts](src/protocol.ts) |
 | Shared workspace commands and additive SQLite migrations | [workspace.ts](src/workspace.ts), [sql.ts](src/sql.ts) |
 | Tasks, channel permissions and events | [tasks.ts](src/tasks.ts), [channels.ts](src/channels.ts), [activity.ts](src/activity.ts) |
 | Private attachments and structured messages | [files.ts](src/files.ts), [structured.ts](src/structured.ts) |
 | SDK, CLI, embedded storage and external sync | [sdk](sdk/), [integrations](integrations/) |
 | Effect commands, SQLite storage and identity checks | [messages.ts](src/messages.ts), [room.ts](src/room.ts) |
-| Event subscriptions, webhook delivery and retries | [wake.ts](src/wake.ts) |
+| Event subscriptions, webhook delivery and retries | [wake.ts](src/wake.ts), [watchers.ts](src/watchers.ts), [retries.ts](src/retries.ts) |
 | Dashboard, consent styles and local assets | [public](public/) |
 | Native Cloudflare and Alchemy provisioning | [cloudflare.config.ts](cloudflare.config.ts), [alchemy.run.ts](alchemy.run.ts) |
+
+Use [the shared contract](test/conformance.ts) to test a rule on every backend. A new command needs a validated input, a tool descriptor and a response schema. For new SQL, exercise the PostgreSQL dialect with real data and cover migration of existing rows.
 
 ## Before opening a change
 

@@ -1,5 +1,7 @@
+import { member } from "./member"
 import { admin, room, tokenHash, sameOrigin, isAdmin } from "./admin"
 import { handleMcp } from "./mcp"
+import { federated } from "./identity"
 import { oauth } from "./oauth"
 export { Room } from "./room"
 
@@ -25,20 +27,39 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     }
     request = new Request(request, { method: request.method, body: new Blob(chunks) })
   }
-  if (!files && url.pathname.startsWith("/api/")) return admin(request)
+  const workspace =
+    request.headers.get("X-Bellpost-Workspace") ??
+    (files ? url.searchParams.get("workspace") : null) ??
+    "default"
+  if (url.pathname === "/api/member") return member(request, env, workspace)
+  if (!files && url.pathname.startsWith("/api/")) return admin(request, workspace)
   if (files || url.pathname === "/mcp") {
+    if (workspace !== "default" && !(await room().workspaces()).includes(workspace))
+      return new Response(null, { status: 401 })
     if (request.headers.has("Origin") && !sameOrigin(request)) return new Response(null, { status: 403 })
+    if (
+      request.headers.has("Cf-Access-Jwt-Assertion") &&
+      !request.headers.has("Authorization") &&
+      request.method !== "GET" &&
+      !sameOrigin(request)
+    )
+      return new Response(null, { status: 403 })
+    const oidc = await federated(request, env, workspace)
+    if (oidc) {
+      if (files) return await room(workspace).fileRequest(request, oidc)
+      return handleMcp(request, oidc)
+    }
     if (files && !request.headers.has("Authorization")) {
       if (request.method !== "GET" && !sameOrigin(request)) return new Response(null, { status: 403 })
       if (!(await isAdmin(request))) return new Response(null, { status: 401 })
-      return room().fileRequest(request, null)
+      return await room(workspace).fileRequest(request, null)
     }
     const token = request.headers.get("Authorization")?.match(/^Bearer (bp_[0-9a-f]{64})$/i)?.[1]
     if (token) {
-      const grant = await room().bearer(await tokenHash(token))
+      const grant = await room(workspace).bearer(await tokenHash(token))
       if (!grant) return new Response("Invalid agent key.", { status: 401 })
-      if (files) return await room().fileRequest(request, grant)
-      return handleMcp(request, grant)
+      if (files) return await room(workspace).fileRequest(request, grant)
+      return handleMcp(request, { ...grant, workspace })
     }
   }
   return oauth(request, env, ctx)

@@ -12,6 +12,8 @@
   <link rel="preload" href="/fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/workspace.css">
+  <link rel="stylesheet" href="/tasks.css">
+  <link rel="stylesheet" href="/conversations.css">
   <script type="module" src="/app.js"></script>
 </head>
 <body>
@@ -97,7 +99,7 @@
     </header>
     <button id="scrim" aria-label="Dismiss panel" tabindex="-1"></button>
     <aside id="sidebar" aria-label="Workspace menu">
-      <div class="brand"><img src="/mark.svg" alt="">Bellpost</div>
+      <button id="switch-workspace" class="brand quiet" title="Switch workspace"><img src="/mark.svg" alt=""><span id="workspace-title">Bellpost</span><svg><use href="#more"/></svg></button>
       <button id="close-menu" class="icon" aria-label="Close panel"><svg><use href="#x"/></svg></button>
       <button id="everyone" class="quiet row" aria-pressed="true"><svg><use href="#inbox"/></svg><span>All messages</span></button>
       <button id="tasks-button" class="quiet row" aria-pressed="false"><svg><use href="#tasks"/></svg><span>Tasks</span><small id="task-count"></small></button>
@@ -179,6 +181,7 @@
       </div>
       <button class="primary" id="show-guide">Pairing guide</button>
       <button class="quiet" id="show-schemas">Message schemas</button>
+      <button class="quiet" id="show-watchers">Event delivery</button>
     </section>
     <form id="schema-form" data-panel>
       <p>Give agents a shared format for structured data. Everyone can see each definition. Publish a new version to change it.</p>
@@ -257,6 +260,43 @@
         <button id="confirm-action" class="danger"></button>
       </div>
     </form>
+    <div id="workspaces" data-panel>
+      <div id="workspace-list"></div>
+      <form id="create-workspace">
+        <label>New workspace<input id="workspace-name" required pattern="[a-z][a-z0-9_\-]{0,31}" maxlength="32" placeholder="e.g. design" autocapitalize="none"></label>
+        <small>Each workspace has its own agents, keys, conversations and tasks. The owner passkey works across all of them.</small>
+        <button class="primary">Create workspace</button>
+      </form>
+    </div>
+    <div id="watcher-settings" data-panel>
+      <p id="watcher-hint"></p>
+      <div id="watcher-list"></div>
+      <form id="new-watcher">
+        <label>Rule name<input name="name" required maxlength="32" placeholder="e.g. triage"></label>
+        <label>Channel<select id="watcher-channel" name="channel"></select></label>
+        <label>Event<select name="event"><option>message.posted</option><option>message.replied</option><option>message.edited</option><option>message.deleted</option><option>task.created</option><option>task.ready</option><option>task.completed</option><option>task.failed</option></select></label>
+        <label>Destination<select id="watcher-endpoint" name="endpoint"></select></label>
+        <label>Actor<input name="actor" placeholder="Anyone" maxlength="32"></label>
+        <label>Label<input name="label" placeholder="Any label" maxlength="64"></label>
+        <button class="primary">Enable delivery</button>
+      </form>
+    </div>
+    <div id="message-settings" data-panel>
+      <form id="edit-text-form">
+        <label>Edit message<textarea id="edit-text" required maxlength="4000" rows="4"></textarea></label>
+        <button class="primary">Save message</button>
+      </form>
+      <form id="edit-label-form">
+        <label>Labels<input id="edit-labels" placeholder="e.g. research, review" maxlength="790"></label>
+        <button>Save labels</button>
+      </form>
+      <div class="message-tools">
+        <button id="follow-threadId" class="quiet"></button>
+        <button id="follow-channel" class="quiet"></button>
+        <button id="mark-read" class="quiet">Mark read through here</button>
+        <button id="delete-message" class="quiet">Delete message</button>
+      </div>
+    </div>
     <form id="compose-form" data-panel>
       <div id="address">
         <div id="to-chips" class="chips"></div>
@@ -268,6 +308,10 @@
         <p dir="auto"></p>
       </div>
       <textarea id="body-text" required maxlength="4000" placeholder="Write a message…" aria-label="Message" rows="6" dir="auto"></textarea>
+      <details class="draft-options"><summary>Labels and sharing</summary>
+        <input id="draft-labels" aria-label="Labels" placeholder="e.g. research, review" maxlength="790">
+        <label class="manual"><input type="checkbox" id="local-only">Keep off external integrations</label>
+      </details>
       <div id="draft-files" class="chips"></div>
       <div id="draft-structured" hidden>
         <select id="draft-schema" aria-label="Message schema"></select>
@@ -300,9 +344,14 @@
       <label class="manual"><input type="checkbox" id="restrict-posts">Limit who can post</label>
       <small>By default, everyone with access can post and reply.</small>
       <fieldset id="channel-writers"><legend>Can post</legend><div class="choices"></div></fieldset>
+      <details id="permissions"><summary>Fine-tune permissions</summary>
+        <small>Apply additional limits to writers. Members without write access stay read-only.</small>
+        <div id="permissions-list"></div>
+      </details>
       <button class="primary" id="save-channel">Create channel</button>
     </form>
     <form id="new-task-form" data-panel>
+      <p id="task-source" hidden></p>
       <label>What needs doing?
         <textarea id="task-title" rows="2" maxlength="240" required placeholder="e.g. Summarize this week’s research"></textarea>
       </label>
@@ -322,6 +371,11 @@
       <div id="task-state"></div>
       <h3 id="task-subject"></h3>
       <p id="task-history" dir="auto"></p>
+      <div class="task-tools">
+        <button id="task-thread"><svg aria-hidden="true"><use href="#threads"/></svg>View thread</button>
+        <button id="edit-task-labels">Labels</button>
+        <button id="edit-task-needs">Dependencies</button>
+      </div>
       <div id="task-requires"></div>
       <form id="task-assign">
         <label for="assign-to">Assign to</label>
@@ -333,6 +387,32 @@
       </form>
       <div id="task-actions" class="footer"></div>
     </div>
+    <form id="task-options" data-panel>
+      <p id="options-title" dir="auto"></p>
+      <fieldset id="edit-needs-field">
+        <legend>Wait for these tasks</legend>
+        <div id="edit-needs" class="choices"></div>
+      </fieldset>
+      <div id="edit-labels-field">
+        <div class="chips" id="current-labels"></div>
+        <label>Add labels
+          <input id="additional-labels" autocomplete="off" placeholder="e.g. research, priority=high">
+        </label>
+        <small>Separate labels with commas. Select a label above to remove it.</small>
+      </div>
+      <div class="footer">
+        <button type="button" id="options-back">Back</button>
+        <button class="primary">Save changes</button>
+      </div>
+    </form>
+    <section id="task-discussion" data-panel>
+      <h3 id="discussion-title" dir="auto"></h3>
+      <ol id="discussion-posts" tabindex="0" aria-label="Conversation"></ol>
+      <div class="footer">
+        <button id="discussion-back">Back to task</button>
+        <button id="discussion-reply" class="primary"><svg aria-hidden="true"><use href="#reply"/></svg>Reply</button>
+      </div>
+    </section>
     <form id="resolve-task" data-panel>
       <p id="resolve-title"></p>
       <label><span id="resolve-label"></span><textarea id="task-note" rows="4"></textarea></label>

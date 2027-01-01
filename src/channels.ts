@@ -2,12 +2,16 @@ import { z } from "zod"
 import { owner, type Sql } from "./sql"
 
 export const agentName = z.string().regex(/^[a-z][a-z0-9_-]{0,31}$/)
+export const capability = z.enum(["post", "react", "edit", "tasks"])
+export const grants = z.array(z.strictObject({ actor: agentName, actions: z.array(capability).max(4) })).max(32)
 export const channelInput = z.strictObject({
   op: z.literal("channel"),
   name: agentName,
   private: z.boolean(),
   members: z.array(agentName).max(32),
   writers: z.array(agentName).max(32),
+  grants: grants.optional(),
+  requestId: z.string().min(1).max(128).optional(),
 })
 type Row = { name: string; private: number; members: string; writers: string }
 const decode = (row: Row) => ({
@@ -32,6 +36,14 @@ export function canWrite(sql: Sql, actor: string, channel: string) {
       ((!ch.private || ch.members.includes(actor)) && (!ch.writers.length || ch.writers.includes(actor))))
   )
 }
+export function canPerform(sql: Sql, actor: string, channel: string, action: z.infer<typeof capability>) {
+  if (actor === owner) return true
+  if (!canWrite(sql, actor, channel)) return false
+  const row = sql
+    .exec<{ actions: string }>("SELECT actions FROM channel_grants WHERE channel=? AND actor=?", channel, actor)
+    .toArray()[0]
+  return !row || capability.array().parse(JSON.parse(row.actions)).includes(action)
+}
 export function contacts(sql: Sql) {
   return sql
     .exec<{ name: string }>("SELECT name FROM agents WHERE enabled=1 ORDER BY name")
@@ -44,6 +56,25 @@ export function channels(sql: Sql, actor: string) {
     .toArray()
     .map(decode)
     .filter((c) => actor === owner || !c.private || c.members.includes(actor))
+    .map((c) => {
+      const rows = sql
+        .exec<{ actor: string; actions: string }>(
+          "SELECT actor,actions FROM channel_grants WHERE channel=? AND (actor=? OR ?='@owner') ORDER BY actor",
+          c.name,
+          actor,
+          actor,
+        )
+        .toArray()
+      return rows.length
+        ? {
+            ...c,
+            grants: rows.map((row) => ({
+              actor: row.actor,
+              actions: capability.array().parse(JSON.parse(row.actions)),
+            })),
+          }
+        : c
+    })
 }
 export function saveChannel(sql: Sql, input: z.infer<typeof channelInput>) {
   const { name, members, writers } = input
@@ -56,6 +87,18 @@ export function saveChannel(sql: Sql, input: z.infer<typeof channelInput>) {
     (input.private && writers.some((a) => !members.includes(a)))
   )
     return { error: "Check channel members and writers." }
+  if (input.grants) {
+    const seen = new Set<string>()
+    for (const grant of input.grants) {
+      if (
+        !agents.includes(grant.actor) ||
+        seen.has(grant.actor) ||
+        (input.private && !members.includes(grant.actor))
+      )
+        return { error: "Check channel permissions." }
+      seen.add(grant.actor)
+    }
+  }
   if (!getChannel(sql, name) && channels(sql, owner).length >= 100) return { error: "Channel limit reached." }
   sql.exec(
     "INSERT INTO channels VALUES (?,?,?,?) ON CONFLICT(name) DO UPDATE SET private=excluded.private, members=excluded.members,writers=excluded.writers",
@@ -64,13 +107,15 @@ export function saveChannel(sql: Sql, input: z.infer<typeof channelInput>) {
     JSON.stringify([...new Set(members)]),
     JSON.stringify([...new Set(writers)]),
   )
-  if (input.private) {
-    sql.exec(
-      `DELETE FROM inbox WHERE message IN (SELECT id FROM messages JOIN channel_threads USING(threadId) WHERE channel=?)
-     AND recipient NOT IN (SELECT value FROM json_each(?))`,
-      name,
-      JSON.stringify(members),
-    )
+  if (input.grants) {
+    sql.exec("DELETE FROM channel_grants WHERE channel=?", name)
+    for (const grant of input.grants)
+      sql.exec(
+        "INSERT INTO channel_grants(channel,actor,actions) VALUES(?,?,?)",
+        name,
+        grant.actor,
+        JSON.stringify([...new Set(grant.actions)]),
+      )
   }
   return { ok: true }
 }

@@ -1,20 +1,23 @@
 import { Effect, Result } from "effect"
 import { z } from "zod"
 import { type Delivery, dispatch, messageCommands, reply, send } from "./messages"
-import { channels, channelInput, canWrite, contacts, saveChannel } from "./channels"
+import { channels, channelInput, canPerform, contacts, saveChannel } from "./channels"
 import { events, readEvents, record, presence, setPresence } from "./activity"
 import { schemas, registerSchema, register, validData } from "./structured"
 import { Tasks, taskCommands } from "./tasks"
 import { owner, workspaceTables, type Sql } from "./sql"
 
-const schedule = z.strictObject({
+import { mailTables, pruneSubscriptions } from "./inbox"
+import { once, requestId } from "./retries"
+export const schedule = z.strictObject({
   op: z.literal("schedule_message"),
+  requestId,
   whenAt: z.number().int().positive().describe("Unix time in milliseconds."),
   message: z.union([send, reply]),
   ifNoReply: z.boolean().optional(),
 })
 const schedules = z.strictObject({ op: z.literal("list_scheduled") })
-const cancel = z.strictObject({ op: z.literal("cancel_scheduled"), id: z.uuid() })
+const cancel = z.strictObject({ op: z.literal("cancel_scheduled"), requestId, id: z.uuid() })
 const extra = [
   z.strictObject({ op: z.literal("list_channels") }),
   z.strictObject({ op: z.literal("list_schemas") }),
@@ -45,7 +48,8 @@ export class Workspace {
     private readonly delivery: Delivery,
   ) {
     workspaceTables(sql)
-    this.tasks = new Tasks(sql)
+    mailTables(sql)
+    this.tasks = new Tasks(sql, delivery)
   }
   get paused() {
     return !!this.sql.exec<{ paused: number }>("SELECT paused FROM settings WHERE id=1").one().paused
@@ -69,25 +73,31 @@ export class Workspace {
         Date.now() - 30000,
       )
     }
+    if ("requestId" in input && input.requestId)
+      return once(sql, this.tasks, actor, input, () => this.dispatch(actor, input))
+    return this.dispatch(actor, input)
+  }
+  private dispatch(actor: string, input: Work): Record<string, unknown> {
+    const sql = this.sql
     switch (input.op) {
       case "channel": {
         if (actor !== owner) return { error: "Owner access required." }
         const result = saveChannel(sql, input)
         if (!result.error) {
+          pruneSubscriptions(sql, input.name)
           this.tasks.expire()
           // A former writer must not learn whether someone replied after losing access.
-          const permitted = input.writers.length ? input.writers : input.private ? input.members : null
-          if (permitted)
-            sql.exec(
-              `UPDATE schedules SET status='cancelled', reason='Channel access changed'
+          const permitted = contacts(sql).filter((a) => canPerform(sql, a, input.name, "post"))
+          sql.exec(
+            `UPDATE schedules SET status='cancelled', reason='Channel access changed'
              WHERE status='pending' AND actor!='@owner' AND actor NOT IN (SELECT value FROM json_each(?))
              AND (json_extract(command,'$.input.message.channel')=? OR
                json_extract(command,'$.input.message.threadId') IN
                 (SELECT threadId FROM channel_threads WHERE channel=?))`,
-              JSON.stringify(permitted),
-              input.name,
-              input.name,
-            )
+            JSON.stringify(permitted),
+            input.name,
+            input.name,
+          )
           record(sql, "channel.changed", actor, [], { name: input.name }, input.name)
         }
         return result
@@ -117,6 +127,7 @@ export class Workspace {
       }
       case "list_tasks":
       case "create_task":
+      case "create_tasks":
       case "claim_task":
       case "update_task":
         if (this.paused && actor !== owner && input.op !== "list_tasks")
@@ -136,12 +147,12 @@ export class Workspace {
           const channel = sql
             .exec<{ channel: string }>("SELECT channel FROM channel_threads WHERE threadId=?", message.threadId)
             .toArray()[0]?.channel
-          if (channel && !canWrite(sql, actor, channel)) return { error: "Channel is read only." }
+          if (channel && !canPerform(sql, actor, channel, "post")) return { error: "Channel is read only." }
         } else if (
           input.ifNoReply ||
           (message.to && new Set(message.to).size !== message.to.length) ||
           !!message.channel === !!message.to ||
-          (message.channel && !canWrite(sql, actor, message.channel)) ||
+          (message.channel && !canPerform(sql, actor, message.channel, "post")) ||
           message.to?.some((a) => a === actor || (a !== owner && !contacts(sql).includes(a)))
         )
           return { error: "Invalid schedule destination or condition." }

@@ -1,3 +1,5 @@
+import { checkDependencies, parseLabels, showDiscussion } from "./task-controls.js"
+import { workspace, workspaceHeader } from "./conversations.js"
 const byId = (id) => document.getElementById(id)
 const item = (type, className, label) => {
   const el = document.createElement(type)
@@ -47,9 +49,25 @@ export function editChannel(state, channel, { show, submit, openChannel, current
     .replaceChildren(...available.map((agent) => choice(agent, agent, channel?.members.includes(agent))))
   if (!available.length)
     members.querySelector(".choices").append(item("small", "", "Add agents from the sidebar to invite them."))
+  const permissions = byId("permissions-list")
+  const capabilities = ["post", "react", "edit", "tasks"]
+  byId("permissions").open = false
+  permissions.replaceChildren(
+    ...available.map((actor) => {
+      const field = item("fieldset", "permission-row")
+      field.dataset.actor = actor
+      const actions = channel?.grants?.find((g) => g.actor === actor)?.actions ?? capabilities
+      const list = item("div", "choices")
+      list.append(...capabilities.map((action) => choice(action, action, actions.includes(action))))
+      field.append(item("legend", "", actor), list)
+      return field
+    }),
+  )
   const update = (e) => {
     const allowed = privacy.checked ? selected(members) : available
     const previous = e ? selected(writers) : channel?.writers || []
+    for (const row of permissions.children) row.hidden = !allowed.includes(row.dataset.actor)
+    byId("permissions").hidden = !allowed.length
     members.hidden = !privacy.checked
     writers.hidden = !restrict.checked
     byId("channel-scope").classList.toggle("disclosure", !!channel?.private && !privacy.checked)
@@ -93,6 +111,10 @@ export function editChannel(state, channel, { show, submit, openChannel, current
         private: privacy.checked,
         members: privacy.checked ? selected(members) : [],
         writers: post,
+        grants: [...permissions.children]
+          .filter((row) => !row.hidden)
+          .map((row) => ({ actor: row.dataset.actor, actions: selected(row) }))
+          .filter((g) => g.actions.length !== capabilities.length),
       },
       () => openChannel(name.value),
     )
@@ -124,6 +146,7 @@ async function upload(entry) {
       mode: "same-origin",
       redirect: "error",
       headers: {
+        ...workspaceHeader,
         "X-Filename": encodeURIComponent(entry.file.name),
         "Content-Type": entry.file.type || "application/octet-stream",
       },
@@ -282,6 +305,8 @@ export function compose(state, { message, channel, agent }, { show, submit, sent
     drawFiles()
   }
   body.placeholder = message ? "Write a reply…" : "Write a message…"
+  byId("draft-labels").oninput = byId("local-only").onchange = edited
+  byId("draft-labels").closest("details").open = false
   body.oninput = edited
   body.onkeydown = (e) => {
     if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.isComposing) {
@@ -306,6 +331,12 @@ export function compose(state, { message, channel, agent }, { show, submit, sent
       text: body.value.trim(),
       requestId,
     }
+    const labels = byId("draft-labels")
+      .value.split(",")
+      .map((v) => v.trim())
+      .filter(Boolean)
+    if (labels.length) payload.labels = labels
+    if (byId("local-only").checked) payload.noSync = true
     if (schema.value) {
       try {
         payload.data = JSON.parse(data.value)
@@ -322,6 +353,7 @@ export function compose(state, { message, channel, agent }, { show, submit, sent
         "work",
         {
           op: "schedule_message",
+          requestId: "schedule-" + requestId,
           whenAt,
           message: payload,
           ifNoReply: !!message && byId("if-no-reply").checked,
@@ -401,7 +433,10 @@ export function decorateMessage(row, message, groups, { show, submit, reply, pau
     const chips = item("div", "chips")
     for (const file of files) {
       const link = item("a", "chip")
-      link.href = "/mcp/files/" + encodeURIComponent(file.id)
+      link.href =
+        "/mcp/files/" +
+        encodeURIComponent(file.id) +
+        (workspace === "default" ? "" : "?workspace=" + encodeURIComponent(workspace))
       link.download = file.name
       link.title = "Download " + file.name + " (" + size(file.size) + ")"
       link.append(icon("paperclip"), item("span", "", file.name), item("small", "", size(file.size)))
@@ -461,16 +496,58 @@ const taskStatus = (task) => {
 
 function assignees(state, channelName, select, current) {
   const channel = state.channels.find((c) => c.name === channelName)
-  const agents = state.agents.filter((a) => a.enabled && writable(channel, a.name))
+  const agents = state.agents.filter((a) => {
+    const grant = channel?.grants?.find((g) => g.actor === a.name)
+    return a.enabled && writable(channel, a.name) && (!grant || grant.actions.includes("tasks"))
+  })
   select.replaceChildren(new Option("Unassigned", ""), ...agents.map((a) => new Option(a.name, a.name)))
   if (current && agents.some((a) => a.name === current)) select.value = current
 }
-function taskScope(channel, assigned) {
+function taskScope(channel, assigned, creator = "@owner") {
   if (channel) return "Visible to everyone in #" + channel + "."
-  if (assigned) return "Visible to you, the creator and " + assigned + "."
-  return "All agents can see and claim this task."
+  if (assigned || creator !== "@owner") {
+    const names = [...new Set([creator, assigned].filter((name) => name && name !== "@owner"))]
+    return "Visible to you and " + names.join(" and ") + "."
+  }
+  return "All agents can read the full thread and claim this task."
 }
-export function createTask(state, { show, submit, onTask }) {
+
+export function bindTaskButton(row, state, message, dialogs) {
+  const existing = message.taskId
+  const others = message.participants.filter((name) => name !== "@owner")
+  if (!existing) {
+    if (message.deleted) return
+    // Owner-created direct tasks have one fixed assignee. A group would
+    // change the readership of an existing conversation.
+    if (
+      !message.channel &&
+      (others.length !== 1 || !state.agents.some((a) => a.enabled && a.name === others[0]))
+    )
+      return
+  }
+  const button = item("button", "task-link quiet")
+  button.append(icon("tasks"), existing ? "View task" : "Make task")
+  button.onclick = () => {
+    if (!existing) return createTask(state, dialogs, message)
+    dialogs.submit("work", { op: "list_tasks", id: existing }, ({ tasks }) => {
+      if (!tasks[0]) throw new Error("Task unavailable.")
+      showTask(state, tasks[0], dialogs)
+    })
+  }
+  row.querySelector(".message-actions").append(button)
+}
+
+function dependencyChoices(tasks, current) {
+  const needs = current?.needs ?? []
+  const options = tasks
+    .filter((t) => t.id !== current?.id)
+    .map((t) => choice(t.title + " · " + statusName(t), t.id, needs.includes(t.id)))
+  // Never silently remove an existing dependency outside the dashboard's recent window.
+  for (const id of needs) if (!tasks.some((t) => t.id === id)) options.push(choice("Task " + id, id, true))
+  return options
+}
+
+export function createTask(state, { show, submit, onTask }, message) {
   const form = byId("new-task-form")
   const title = byId("task-title")
   const channel = byId("task-channel")
@@ -481,52 +558,100 @@ export function createTask(state, { show, submit, onTask }) {
     new Option("No channel", ""),
     ...state.channels.map((c) => new Option(channelName(c), c.name)),
   )
+  const direct = message && !message.channel
+  const source = byId("task-source")
+  channel.closest("label").hidden = !!message
+  assignee.closest("label").hidden = !!direct
+  source.hidden = !message
+  if (message) {
+    title.value = Array.from(message.text).slice(0, 120).join("").trim()
+    channel.value = message.channel || ""
+    source.textContent = "The task will use this conversation for replies and updates."
+  }
   const describe = () => {
-    byId("task-scope").textContent = taskScope(channel.value, assignee.value)
+    byId("task-scope").textContent = direct
+      ? "Assigned to " + assignee.value + ". Only the current participants can read this thread."
+      : taskScope(channel.value, assignee.value)
   }
   channel.onchange = () => {
-    assignees(state, channel.value, assignee, assignee.value)
+    assignees(
+      state,
+      channel.value,
+      assignee,
+      direct ? message.participants.find((n) => n !== "@owner") : assignee.value,
+    )
     describe()
   }
   channel.onchange()
   assignee.onchange = describe
   byId("dependencies").hidden = !state.tasks.length
   byId("dependencies").open = false
-  needs.replaceChildren(...state.tasks.map((t) => choice(t.title + " · " + statusName(t), t.id)))
+  needs.replaceChildren(...dependencyChoices(state.tasks))
   needs.onchange = () => {
     const count = selected(needs).length
     byId("needs-count").textContent = count ? "(" + count + ")" : ""
   }
   needs.onchange()
+  let requestId = crypto.randomUUID()
+  form.oninput = () => {
+    requestId = crypto.randomUUID()
+  }
   form.onsubmit = (event) => {
     event.preventDefault()
     const dependencies = selected(needs)
-    if (dependencies.length > 16) {
-      byId("modal-error").textContent = "A task can wait for up to 16 other tasks."
-      return
-    }
-    const labels = [
-      ...new Set(
-        byId("task-labels")
-          .value.split(",")
-          .map((s) => s.trim())
-          .filter(Boolean),
-      ),
-    ]
-    if (labels.length > 12 || labels.some((s) => s.length > 64)) {
-      byId("modal-error").textContent = "Use up to 12 labels, 64 characters each."
-      return
-    }
-    const data = { op: "create_task", title: title.value.trim(), needs: dependencies, labels }
-    if (channel.value) data.channel = channel.value
+    const labels = parseLabels(byId("task-labels").value)
+    if (!labels || !checkDependencies(dependencies)) return
+    const data = { op: "create_task", title: title.value.trim(), needs: dependencies, labels, requestId }
+    if (message) data.threadId = message.threadId
+    else if (channel.value) data.channel = channel.value
     if (assignee.value) data.assignee = assignee.value
     submit("work", data, onTask)
   }
-  show("new-task-form", "New task")
+  show("new-task-form", message ? "Make thread a task" : "New task")
   title.focus()
 }
 
-export function showTask(state, task, { show, submit }) {
+function editTaskOptions(state, task, action, show, back, update) {
+  const labels = action === "labels"
+  const form = byId("task-options")
+  form.reset()
+  byId("options-title").textContent = task.title
+  byId("edit-labels-field").hidden = !labels
+  byId("edit-needs-field").hidden = labels
+  byId("options-back").onclick = back
+  const list = byId("edit-needs")
+  const input = byId("additional-labels")
+  const existing = new Set(task.labels)
+  if (labels) {
+    byId("current-labels").replaceChildren(
+      ...task.labels.map((label) => {
+        const control = chip(label, () => {
+          existing.delete(label)
+          control.remove()
+          input.focus()
+        })
+        return control
+      }),
+    )
+  } else list.replaceChildren(...dependencyChoices(state.tasks, task))
+  form.onsubmit = (e) => {
+    e.preventDefault()
+    if (labels) {
+      const values = parseLabels(input.value, existing)
+      if (values) update(action, { labels: values })
+    } else {
+      const needs = selected(list)
+      if (checkDependencies(needs)) update(action, { needs })
+    }
+  }
+  show("task-options", labels ? "Edit labels" : "Edit dependencies")
+  if (labels) input.focus()
+  else list.querySelector("input")?.focus()
+}
+
+export function showTask(state, task, dialogs) {
+  const { show, submit } = dialogs
+  const back = () => showTask(state, task, dialogs)
   const update = (action, data = {}) => submit("work", { op: "update_task", id: task.id, action, ...data })
   const resolve = (action, label) => {
     const form = byId("resolve-task")
@@ -536,7 +661,7 @@ export function showTask(state, task, { show, submit }) {
     byId("resolve-title").textContent = task.title
     byId("resolve-label").textContent = action === "block" ? "Reason (optional)" : "Result (optional)"
     byId("task-confirm").textContent = label
-    byId("task-back").onclick = () => showTask(state, task, { show, submit })
+    byId("task-back").onclick = back
     form.onsubmit = (e) => {
       e.preventDefault()
       const text = note.value.trim()
@@ -579,11 +704,23 @@ export function showTask(state, task, { show, submit }) {
       requires.append(line)
     }
   }
-  assign.hidden = closedTask(task)
+  byId("task-thread").onclick = () => showDiscussion(task, dialogs, state.paused, back)
+  byId("edit-task-labels").hidden = closedTask(task)
+  byId("edit-task-needs").hidden =
+    closedTask(task) ||
+    task.status === "claimed" ||
+    (!task.needs.length && !state.tasks.some((t) => t.id !== task.id))
+  byId("edit-task-labels").onclick = () => editTaskOptions(state, task, "labels", show, back, update)
+  byId("edit-task-needs").onclick = () => editTaskOptions(state, task, "needs", show, back, update)
+  assign.hidden = closedTask(task) || !!task.fixedAudience
   assignees(state, task.channel, assignee, task.assignee)
   assignee.onchange = () => {
     byId("assign-impact").textContent =
-      (task.holder ? "Assigning releases the current claim. " : "") + taskScope(task.channel, assignee.value)
+      (task.holder ? "Assigning releases the current claim. " : "") +
+      (!task.channel && assignee.value && assignee.value !== task.assignee
+        ? "The new assignee can read the entire thread. "
+        : "") +
+      taskScope(task.channel, assignee.value, task.creator)
   }
   assignee.onchange()
   assign.onsubmit = (e) => {
@@ -608,7 +745,8 @@ export function showTask(state, task, { show, submit }) {
   show("task-detail", "Task details")
 }
 
-export function renderTasks(state, closed, search, { show, submit, reset }) {
+export function renderTasks(state, closed, search, dialogs) {
+  const { reset } = dialogs
   const visible = state.tasks.filter(
     (task) =>
       closedTask(task) === closed &&
@@ -638,7 +776,7 @@ export function renderTasks(state, closed, search, { show, submit, reset }) {
       .join(" · ")
     details.append(item("strong", "", task.title), item("small", "", description))
     row.append(taskStatus(task), details, icon("next"))
-    row.onclick = () => showTask(state, task, { show, submit })
+    row.onclick = () => showTask(state, task, dialogs)
     return row
   })
   list.replaceChildren(...rows)

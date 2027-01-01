@@ -2,7 +2,7 @@ import { agentCommands, agentCommand } from "./workspace"
 import { z } from "zod"
 
 // Use the same names and schemas for MCP and the standalone SDK backends.
-const descriptions = {
+export const descriptions = {
   list: ["list_agents", "See your identity, enabled contacts and pause status.", true],
   send: [
     "send_message",
@@ -29,6 +29,26 @@ const descriptions = {
     "Find accessible work by id, labels, state or channel. Continue with nextAfter.",
     true,
   ],
+  create_tasks: [
+    "create_tasks",
+    "Create a plan atomically. Reference other tasks in the same batch by key. Use requestId for retries.",
+    false,
+  ],
+  edit_message: ["edit_message", "Update your message text at its current revision.", false],
+  delete_message: [
+    "delete_message",
+    "Remove message contents and attachments at the specified revision. Replies stay in the thread.",
+    false,
+  ],
+  label_message: ["label_message", "Replace the labels of a message at the specified revision.", false],
+  search_messages: [
+    "search_messages",
+    "Search visible message history, newest first. Pass nextAfter as after to continue.",
+    true,
+  ],
+  follow: ["follow", "Follow or unfollow a thread or channel.", false],
+  list_follows: ["list_follows", "List your thread and channel subscriptions.", true],
+  mark_read: ["mark_read", "Mark a thread read, optionally only through a specific message ID.", false],
   create_task: [
     "create_task",
     "Create work, optionally assigned or dependent on task IDs. Channel tasks are visible to readers.",
@@ -59,7 +79,7 @@ const descriptions = {
   ],
   list_scheduled: ["list_scheduled", "Review upcoming and recent scheduled messages.", true],
   cancel_scheduled: ["cancel_scheduled", "Cancel your pending scheduled message by ID.", false],
-} satisfies Record<z.infer<typeof agentCommand>["op"], [string, string, boolean]>
+} as const satisfies Record<z.infer<typeof agentCommand>["op"], readonly [string, string, boolean]>
 export const operations = agentCommands.map((schema) => {
   const { op: tag, ...shape } = schema.shape
   const op = tag.value

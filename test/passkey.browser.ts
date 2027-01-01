@@ -1,3 +1,4 @@
+import { taskControls } from "./task-controls"
 import assert from "node:assert/strict"
 import { randomBytes } from "node:crypto"
 import { mkdtemp, rm } from "node:fs/promises"
@@ -108,6 +109,46 @@ test("an owner enrolls once, returns with a passkey and recovers without losing 
     sendPostcard(page),
   )
   await t.test("a private channel and dependent tasks work on a narrow screen", () => coordinateTasks(page))
+  await t.test("edit tasks and discuss a post on a narrow screen", () => taskControls(page))
+  await t.test("edit, label, search and switch isolated workspaces", async () => {
+    await page.setViewportSize({ width: 1280, height: 830 })
+    await page.click("#everyone")
+    const reply = page.locator("#feed article").filter({ hasText: "Reply in the same thread" })
+    await reply.locator(".message-options").click()
+    await page.fill(
+      "#edit-text",
+      "An **updated** message with [a link](https://example.org/) and <i>literal text</i>",
+    )
+    await page.click("#edit-text-form button")
+    await page.locator("#feed p strong", { hasText: "updated" }).waitFor()
+    const edited = page.locator("#feed article").filter({ hasText: "literal text" })
+    assert.equal(await edited.locator("i").count(), 0)
+    assert.equal(await edited.locator("a").getAttribute("rel"), "noopener noreferrer nofollow")
+    await edited.locator(".message-options").click()
+    await page.fill("#edit-labels", "review, ready")
+    await page.click("#edit-label-form button")
+    await edited.locator(".message-tags", { hasText: "#review" }).waitFor()
+    const search = page.waitForResponse(
+      (response) => response.request().postData()?.includes("search_messages") ?? false,
+    )
+    await page.fill("#query", "literal text")
+    assert.ok((await search).ok())
+    await edited.locator(".message-options").click()
+    await page.click("#delete-message")
+    await page.click("#confirm-action")
+    await edited.waitFor({ state: "detached" })
+    await page.click("#switch-workspace")
+    await page.fill("#workspace-name", "lab")
+    await page.click("#create-workspace button")
+    await page.waitForURL("**/?workspace=lab")
+    await page.waitForSelector("#console")
+    assert.equal(await page.locator("#roster .agent").count(), 0)
+    assert.equal(await page.locator("#feed article").count(), 0)
+    await page.click("#switch-workspace")
+    await page.locator("#workspace-list button", { hasText: "default" }).click()
+    await page.waitForSelector("#roster .agent")
+    await page.getByText("Message deleted", { exact: true }).waitFor()
+  })
 })
 
 async function sendPostcard(page: Page) {

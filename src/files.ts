@@ -14,7 +14,13 @@ const mime = z
   .string()
   .regex(/^[\w.+-]+\/[\w.+-]+$/)
   .max(128)
-export const uploadFile = z.strictObject({ name, type: mime.optional(), base64: z.base64().min(4).max(43692) })
+const uploadKey = z.string().regex(/^[!-~]{1,128}$/)
+export const uploadFile = z.strictObject({
+  requestId: uploadKey.optional(),
+  name,
+  type: mime.optional(),
+  base64: z.base64().min(4).max(43692),
+})
 export const readFile = z.strictObject({ id: z.uuid(), offset: z.number().int().min(0).max(limit).optional() })
 type Metadata = { id: string; name: string; type: string; size: number }
 const chunk = 32768
@@ -25,7 +31,11 @@ export class Attachments {
   constructor(
     private readonly sql: Sql,
     private readonly bucket: R2Bucket,
-  ) {}
+  ) {
+    sql.exec(`CREATE TABLE IF NOT EXISTS upload_receipts(
+      actor TEXT NOT NULL,key TEXT NOT NULL, fingerprint TEXT NOT NULL,
+      fileId TEXT UNIQUE NOT NULL REFERENCES files(id) ON DELETE CASCADE,PRIMARY KEY(actor,key))`)
+  }
   private lookup(actor: string, id: string) {
     const row = this.sql
       .exec<Metadata & { actor: string; messageId: number | null }>(
@@ -44,11 +54,32 @@ export class Attachments {
     size: number,
     body: ReadableStream | Uint8Array,
     valid: () => boolean,
+    requestId?: string,
+    digest?: string,
   ) {
     const parsed = name.safeParse(filename)
     if (!parsed.success || !Number.isSafeInteger(size) || size < 1 || size > limit)
       return { error: "Choose a named file of 1 byte to 100 MiB." }
     const now = Date.now()
+    const contentType = mime.safeParse(type).data ?? "application/octet-stream"
+    const fingerprint = JSON.stringify([parsed.data, contentType, size, digest])
+    if (requestId !== undefined) {
+      if (!uploadKey.safeParse(requestId).success || !digest || !/^[0-9a-f]{64}$/.test(digest))
+        return { error: "Keyed uploads require a valid key and SHA-256 checksum." }
+      const previous = this.sql
+        .exec<{ fingerprint: string; fileId: string }>(
+          "SELECT fingerprint,fileId FROM upload_receipts WHERE actor=? AND key=?",
+          actor,
+          requestId,
+        )
+        .toArray()[0]
+      if (previous) {
+        if (previous.fingerprint !== fingerprint)
+          return { error: "This upload key was already used for another file." }
+        const file = this.lookup(actor, previous.fileId)
+        return file ? { file } : { error: "Original upload is pending or no longer available." }
+      }
+    }
     const totals = this.sql
       .exec<{ pending: number; total: number }>(
         `SELECT COUNT(*) FILTER (WHERE messageId IS NULL) AS pending,
@@ -60,7 +91,7 @@ export class Attachments {
     if (totals.pending >= 20 || totals.total + size > 10 * limit)
       return { error: "Daily file or pending upload limit reached." }
     const id = crypto.randomUUID()
-    const file = { id, name: parsed.data, type: mime.safeParse(type).data ?? "application/octet-stream", size }
+    const file = { id, name: parsed.data, type: contentType, size }
     this.sql.exec(
       "INSERT INTO files(id,actor,name,type,size,createdAt) VALUES(?,?,?,?,?,?)",
       id,
@@ -70,13 +101,16 @@ export class Attachments {
       size,
       now,
     )
+    if (requestId)
+      this.sql.exec("INSERT INTO upload_receipts VALUES (?,?,?,?)", actor, requestId, fingerprint, id)
     try {
-      const stored = await this.bucket.put(id, body)
+      const stored = await this.bucket.put(id, body, requestId ? { sha256: digest } : undefined)
       if (stored?.size !== size || !valid()) throw new Error("Upload cancelled")
       this.sql.exec("UPDATE files SET ready=1 WHERE id=?", id)
       return { file }
     } catch {
       this.sql.exec("UPDATE files SET ready=-1 WHERE id=?", id)
+      this.sql.exec("DELETE FROM upload_receipts WHERE fileId=?", id)
       return { error: "Upload failed. Please retry." }
     }
   }
@@ -116,6 +150,8 @@ export class Attachments {
         size,
         request.body,
         valid,
+        request.headers.get("Idempotency-Key") ?? undefined,
+        request.headers.get("X-Content-SHA256") ?? undefined,
       )
       return Response.json(result, { status: result.file ? 201 : 400 })
     }

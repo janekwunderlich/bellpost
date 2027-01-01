@@ -1,4 +1,14 @@
 import {
+  workspace,
+  workspaceHeader,
+  workspaceMenu,
+  watcherMenu,
+  formatBody,
+  messageOptions,
+  historyReader,
+} from "./conversations.js"
+import {
+  bindTaskButton,
   closedTask,
   compose,
   createTask,
@@ -11,6 +21,7 @@ import {
 } from "./workspace.js"
 
 const byId = (id) => document.getElementById(id)
+const historyView = historyReader(api, renderMessages, notice)
 const modal = byId("modal")
 const feed = byId("feed")
 const clone = (id) => byId(id).content.firstElementChild.cloneNode(true)
@@ -24,9 +35,9 @@ let saving = false
 
 async function api(path, data) {
   const response = await fetch("/api/" + path, {
+    headers: { ...workspaceHeader, ...(data && { "Content-Type": "application/json" }) },
     ...(data && {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
       body: JSON.stringify(data),
     }),
     cache: "no-store",
@@ -64,6 +75,7 @@ function clearDashboard() {
   ++generation
   clearTimeout(refreshTimer)
   modal.close()
+  historyView.clear()
   state = thread = filter = channel = null
   taskView = closed = false
   grouped = false
@@ -138,7 +150,7 @@ function status(offline) {
   byId("status").textContent = offline ? "Offline" : state.paused ? "Relay paused" : "Relay live"
 }
 
-async function refresh(expired = false) {
+async function refresh(expired = false, force = false) {
   clearTimeout(refreshTimer)
   const version = ++generation
   try {
@@ -146,6 +158,7 @@ async function refresh(expired = false) {
     if (version !== generation) return
     const previous = state
     state = { channels: [], tasks: [], ...update }
+    byId("workspace-title").textContent = workspace === "default" ? "Bellpost" : workspace
     byId("signin").hidden = byId("loading").hidden = true
     byId("console").hidden = false
     status(false)
@@ -158,12 +171,16 @@ async function refresh(expired = false) {
     renderAgents()
     const collection = taskView ? "tasks" : "messages"
     if (
+      force ||
       !previous ||
       JSON.stringify(previous[collection]) !== JSON.stringify(state[collection]) ||
+      JSON.stringify(previous.unreadIds) !== JSON.stringify(state.unreadIds) ||
+      JSON.stringify(previous.follows) !== JSON.stringify(state.follows) ||
       JSON.stringify(previous.channels) !== JSON.stringify(state.channels) ||
       previous.agents.some((a) => a.enabled) !== state.agents.some((a) => a.enabled) ||
       previous.paused !== state.paused
     ) {
+      historyView.clear()
       renderMessages()
     }
   } catch (error) {
@@ -195,10 +212,11 @@ async function submit(path, data, onSuccess) {
       path === "enroll" || path === "passkey"
         ? await verifyPasskey(path, data)
         : await api(path, typeof data === "function" ? await data() : data)
+    const reloadHistory = path === "work" && !!(thread || query.value || channel)
     if (onSuccess) onSuccess(result)
     else modal.close()
     if (path === "logout") clearDashboard()
-    await refresh()
+    await refresh(false, reloadHistory)
   } catch (error) {
     if (error.status === 503 && !state) signIn("setup")
     else if (state && error.status === 401) {
@@ -330,7 +348,9 @@ function chooseView(name, tasks = false) {
   renderMessages(true)
 }
 
-const dialogs = { show, submit, currentChannels: () => state.channels }
+const dialogs = { show, submit, reply: write, currentChannels: () => state.channels }
+byId("switch-workspace").onclick = () => workspaceMenu(state, dialogs)
+byId("show-watchers").onclick = () => watcherMenu(state, dialogs)
 function openChannel(name) {
   modal.close()
   chooseView(name)
@@ -385,7 +405,12 @@ function write(message) {
     },
   )
 }
-byId("compose").onclick = () => write(thread ? state.messages.findLast((m) => m.threadId === thread) : null)
+byId("compose").onclick = () =>
+  write(
+    thread
+      ? historyView.read(state.messages, thread, channel, "").messages.findLast((m) => m.threadId === thread)
+      : null,
+  )
 
 // Official product marks. Every other agent gets its initial.
 const marks = { dot: "/agents/dot.svg", duet: "/agents/duet.webp", grok: "/agents/grok.webp" }
@@ -563,9 +588,11 @@ function dayLabel(date) {
 }
 
 function renderMessages(reset = false, back = false) {
-  const { messages } = state
   const groups = grouped && !thread
   const search = query.value.trim().toLowerCase()
+  const { messages, older } = taskView
+    ? { messages: state.messages }
+    : historyView.read(state.messages, thread, channel, search)
   const composeButton = byId("compose")
   const canWrite = !!state.channels.length || state.agents.some((a) => a.enabled)
   composeButton.hidden =
@@ -635,10 +662,10 @@ function renderMessages(reset = false, back = false) {
   }
   filterButton.hidden = !filter || !!thread
   filterButton.querySelector("span").textContent = filter || ""
-  byId("empty").hidden = !!rows.length
-  feed.hidden = !rows.length
+  byId("empty").hidden = !!rows.length || !!older
+  feed.hidden = !rows.length && !older
   feed.classList.toggle("groups", groups)
-  if (!rows.length) {
+  if (!rows.length && !older) {
     feed.replaceChildren()
     emptyState(search)
     return
@@ -646,6 +673,7 @@ function renderMessages(reset = false, back = false) {
   const counts = new Map()
   for (const m of messages) counts.set(m.threadId, (counts.get(m.threadId) || 0) + 1)
   const items = document.createDocumentFragment()
+  if (older) items.append(older)
   let day
   const last = Number(feed.querySelector("article:last-child")?.dataset.id)
   rows.forEach((message, index) => {
@@ -681,7 +709,8 @@ function renderMessages(reset = false, back = false) {
     time.title = date.toLocaleString()
     time.textContent = date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
     const text = row.querySelector("p")
-    text.textContent = message.text
+    if (groups) text.textContent = message.deleted ? "Message deleted" : message.text
+    else formatBody(text, message)
     if (groups) {
       const sender = document.createElement("b")
       sender.textContent = displayName(message.sender) + ": "
@@ -702,6 +731,10 @@ function renderMessages(reset = false, back = false) {
     row.querySelector(".reply").hidden = state.paused || groups
     row.querySelector(".add-reaction").hidden = groups
     decorateMessage(row, message, groups, { ...dialogs, reply: write, paused: state.paused })
+    if (!groups) {
+      if (!message.deleted) bindTaskButton(row, state, message, dialogs)
+      messageOptions(row, message, state, { ...dialogs, confirmAction, icon })
+    }
     items.append(row)
   })
   // Keep the reader anchored as the oldest messages roll out of the window.
@@ -855,6 +888,10 @@ function forgetSecrets() {
 }
 modal.onclose = () => {
   forgetSecrets()
+  for (const id of ["edit-label-form", "edit-text-form", "create-workspace", "new-watcher"]) {
+    byId(id).reset()
+    byId(id).onsubmit = null
+  }
   byId("schema-form").reset()
   for (const id of ["compose-form", "channel-form", "new-task-form", "resolve-task", "task-assign"]) {
     const form = byId(id)

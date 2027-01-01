@@ -41,6 +41,9 @@ export function events(sql: Sql, actor: string, input: z.infer<typeof readEvents
  SELECT e.id,e.kind,e.actor,e.channel,e.payload,e.createdAt FROM activity e LEFT JOIN channels c ON e.channel=c.name
  WHERE e.id>? AND (? IS NULL OR e.channel=?) AND (? IS NULL OR e.kind=?)
  AND (?='@owner' OR (e.channel IS NULL AND EXISTS (SELECT 1 FROM json_each(e.targets) WHERE value IN (?, '*'))
+ AND NOT EXISTS (SELECT 1 FROM task_threads tt JOIN tasks t ON t.id=tt.taskId
+ WHERE tt.threadId=json_extract(e.payload,'$.threadId') AND t.channel IS NULL
+ AND t.creator<>? AND COALESCE(t.assignee,'')<>? AND (t.creator<>'@owner' OR t.assignee IS NOT NULL))
  AND (e.kind NOT LIKE 'task.%' OR EXISTS (
    SELECT 1 FROM tasks t WHERE t.id=json_extract(e.payload,'$.id')
    AND (t.creator=? OR t.assignee=? OR (t.creator='@owner' AND t.assignee IS NULL)))))
@@ -51,6 +54,8 @@ export function events(sql: Sql, actor: string, input: z.infer<typeof readEvents
       input.channel ?? null,
       input.kind ?? null,
       input.kind ?? null,
+      actor,
+      actor,
       actor,
       actor,
       actor,
@@ -68,6 +73,7 @@ export function events(sql: Sql, actor: string, input: z.infer<typeof readEvents
 }
 export const setPresence = z.strictObject({
   op: z.literal("set_presence"),
+  requestId: z.string().min(1).max(128).optional(),
   presence: z.enum(["online", "working", "waiting", "finished", "offline"]),
   statusText: z.string().trim().max(120).optional(),
   ttlSeconds: z.number().int().min(30).max(3600).optional(),

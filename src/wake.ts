@@ -180,6 +180,13 @@ export class Wake {
     this.sql.exec("DELETE FROM wake_routes WHERE agent = ?", name)
   }
 
+  pruneThread(threadId: string, members: string[]) {
+    this.sql.exec(
+      "DELETE FROM wake_outbox WHERE json_extract(body,'$.data.threadId')=? AND agent NOT IN (SELECT value FROM json_each(?))",
+      threadId,
+      JSON.stringify(members),
+    )
+  }
   prune(channel: string) {
     this.sql.exec(
       `DELETE FROM wake_outbox WHERE json_extract(body,'$.data.threadId') IN (

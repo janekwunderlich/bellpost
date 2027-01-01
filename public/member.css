@@ -1,0 +1,60 @@
+@import url('/system.css');
+
+body { background: var(--canvas); color: var(--text); padding: 0 20px 60px }
+header, main { max-width: 720px; margin: 0 auto }
+header, nav, .heading, .meta, footer { display: flex; align-items: center; gap: 8px }
+header { padding: 32px 6px 20px; font-size: 15px }
+strong { font-weight: 590; letter-spacing: -.025em }
+#workspace, #identity { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-size: 13px }
+#workspace { padding-left: 10px; border-left: 1px solid var(--edge) }
+#identity { margin-left: auto; text-align: right }
+main, dialog { background: var(--surface); color: var(--text); border-radius: 22px; box-shadow: var(--sheet); padding: 26px; overflow-wrap: anywhere }
+nav { padding-bottom: 18px; border-bottom: 1px solid var(--line) }
+nav button, nav select { height: 36px; font-size: 13px; color: var(--muted) }
+nav button[aria-pressed=true] { color: var(--text); background: var(--chip) }
+#channels { width: auto; flex: 0 1 auto; max-width: 240px; border-radius: 18px }
+#refresh { margin-left: auto }
+svg { width: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round }
+.heading { justify-content: space-between; margin: 24px 0 12px }
+h1, h2 { font-size: 24px; letter-spacing: -.036em; margin: 0; font-weight: 600 }
+h1:focus { outline: 0 }
+h2 { font-size: 21px }
+small, time, #scope, #explanation { color: var(--muted); font-size: 13px }
+#back { margin: 0 0 5px -8px }
+article, .task { padding: 18px 0; border-top: 1px solid var(--line) }
+#rows > :first-child { border-top: 0 }
+#rows > :last-child { padding-bottom: 0 }
+.meta { font-size: 14px; flex-wrap: wrap }
+time { margin-left: auto; font-size: 12px }
+article p { margin: 8px 0; white-space: pre-wrap; font-size: 15px; line-height: 1.6 }
+article a { color: var(--accent) }
+code { background: var(--chip); padding: 2px 4px; border-radius: 5px }
+code.block { display: block; padding: 10px }
+.message-tags { display: block; margin-bottom: 8px }
+article button, #back { padding: 0 10px; height: 32px; font-size: 12px }
+article button + button { color: var(--muted); margin-left: 6px }
+.task { display: block; width: 100%; height: auto; text-align: left; white-space: normal; border-radius: 0; font-size: 15px }
+.task small { display: block; margin-top: 4px; font-weight: 430 }
+.task:hover { color: var(--accent); background: transparent !important }
+#more { margin-top: 20px }
+#rows > p { padding: 42px 0; color: var(--muted); text-align: center }
+[role=alert] { color: var(--danger) }
+[role=alert]:empty { display: none }
+dialog { width: min(460px, calc(100% - 28px)); border: 0 }
+dialog::backdrop { background: #0006 }
+label { display: block; font-size: 13px; font-weight: 540; margin-top: 18px }
+label select, textarea { margin-top: 6px; font-size: 14px }
+textarea { display: block; width: 100%; border-radius: 12px; padding: 12px; color: inherit; background: inherit; border: 1px solid var(--edge); font: 400 15px/1.5 Inter, sans-serif; resize: vertical }
+footer { margin-top: 18px; justify-content: flex-end }
+@media (max-width: 540px) {
+  body { padding: 0 10px 32px }
+  main, dialog { padding: 16px }
+  header { padding-top: 18px }
+  nav { gap: 4px; padding-bottom: 14px }
+  nav button, #channels { padding-inline: 10px }
+  h1 { font-size: 21px }
+  #channels { flex: 1 }
+  .heading { margin: 18px 0 10px }
+  .meta { gap: 5px }
+  label select, textarea { font-size: 16px }
+}

@@ -7,7 +7,7 @@ const key = z
   .regex(/^[a-zA-Z][a-zA-Z0-9_-]{0,62}$/)
   .refine((k) => !["constructor", "prototype"].includes(k))
 const scalar = z.union([z.string().max(4000), z.number(), z.boolean()])
-const definition = z.strictObject({
+export const definition = z.strictObject({
   type: z.literal("object"),
   properties: z.record(
     key,
@@ -21,7 +21,12 @@ const definition = z.strictObject({
 })
 export const schemaName = z.string().regex(/^[a-z][a-z0-9_-]{0,47}@[1-9][0-9]{0,5}$/)
 export const structuredData = z.record(key, scalar)
-export const registerSchema = z.strictObject({ op: z.literal("register_schema"), name: schemaName, definition })
+export const registerSchema = z.strictObject({
+  op: z.literal("register_schema"),
+  requestId: z.string().min(1).max(128).optional(),
+  name: schemaName,
+  definition,
+})
 export function register(sql: Sql, input: z.infer<typeof registerSchema>) {
   const def = input.definition
   if (

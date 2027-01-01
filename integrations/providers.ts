@@ -1,15 +1,19 @@
 import { createHmac, timingSafeEqual } from "node:crypto"
 import type { IncomingHttpHeaders } from "node:http"
 import { z } from "zod"
+import { incomingSlack, SlackFiles, type Transport, type SlackMetadata } from "./slack.ts"
 
 const credentials = {
   token: z.string().min(1),
   signingSecret: z.string().min(1),
+  forwardLabel: z.string().trim().min(1).max(64).optional(),
 }
 export const destination = z.discriminatedUnion("provider", [
   z.object({
     ...credentials,
     provider: z.literal("slack"),
+    changes: z.boolean().optional(),
+    files: z.boolean().optional(),
     target: z.string().regex(/^T[A-Z0-9]+\/[CG][A-Z0-9]+$/),
   }),
   z.object({
@@ -20,24 +24,8 @@ export const destination = z.discriminatedUnion("provider", [
   z.object({ ...credentials, provider: z.literal("linear"), target: z.uuid() }),
 ])
 type Destination = z.infer<typeof destination>
-export type Incoming = { id: string; root: string; reply: boolean; text: string }
+export type Incoming = { id: string; root: string; reply: boolean; text: string; slack?: SlackMetadata }
 type Delivery = { status: number; event?: Incoming; challenge?: string }
-type Transport = (url: string, init: RequestInit) => Promise<Response>
-
-const slackMessage = z.object({
-  type: z.literal("message"),
-  channel: z.string(),
-  user: z.string(),
-  ts: z.string().regex(/^\d+\.\d+$/),
-  thread_ts: z
-    .string()
-    .regex(/^\d+\.\d+$/)
-    .optional(),
-  text: z.string().trim().min(1),
-  subtype: z.literal("thread_broadcast").optional(),
-  bot_id: z.never().optional(),
-  app_id: z.never().optional(),
-})
 const githubRepo = z.object({ full_name: z.string() })
 const githubThread = z.object({
   number: z.number().int().positive(),
@@ -80,6 +68,17 @@ export class Provider {
     private readonly config: Destination,
     private readonly request: Transport = fetch,
   ) {}
+  forward(labels?: string[]) {
+    const required = this.config.forwardLabel
+    return !required || !!labels?.includes(required)
+  }
+  get changes() {
+    return this.config.provider === "slack" && !!this.config.changes
+  }
+  get files() {
+    if (this.config.provider === "slack" && this.config.files)
+      return new SlackFiles(this.config.target.split("/")[1] ?? "", this.config.token, this.request)
+  }
   get key() {
     return this.config.provider + "/" + this.config.target
   }
@@ -104,7 +103,11 @@ export class Provider {
     })
     if (!response.ok) throw new Error("Provider HTTP " + response.status)
     const result: unknown = await response.json()
-    if (provider === "slack") z.object({ ok: z.literal(true) }).parse(result)
+    if (provider === "slack") {
+      const { ok, error } = z.object({ ok: z.boolean(), error: z.string().optional() }).parse(result)
+      if (!ok && !(path === "chat.delete" && error === "message_not_found"))
+        throw new Error("Slack rejected the operation")
+    }
     if (provider === "linear")
       return z.object({ data: z.unknown(), errors: z.never().optional() }).parse(result).data
     return result
@@ -152,26 +155,44 @@ export class Provider {
     }
   }
 
-  async post(sender: string, text: string, root?: string): Promise<string> {
-    if (root && !this.validRoot(root)) throw new Error("Invalid remote thread")
-    const { provider, target } = this.config
+  private text(sender: string, text: string) {
     const senderLabel = sender === "@owner" ? "Owner" : sender
-    const message = "[Bellpost · " + senderLabel + "] " + text.replace(/(^|[^\w])@/g, "$1@\u200b")
-    if (provider === "slack") {
-      const channel = target.split("/")[1]
-      const result = await this.call("chat.postMessage", {
-        channel,
-        text: message.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;"),
-        thread_ts: root,
-        mrkdwn: false,
-        parse: "none",
-        unfurl_links: false,
-        unfurl_media: false,
-      })
-      const posted = z.object({ channel: z.string(), ts: z.string().regex(/^\d+\.\d+$/) }).parse(result)
-      if (posted.channel !== channel) throw new Error("Unexpected Slack destination")
-      return root ?? posted.ts
+    return "[Bellpost · " + senderLabel + "] " + text.replace(/(^|[^\w])@/g, "$1@\u200b")
+  }
+  private slackBody(sender: string, text: string) {
+    return {
+      channel: this.config.target.split("/")[1],
+      text: this.text(sender, text).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;"),
+      mrkdwn: false,
+      parse: "none",
     }
+  }
+  async changeSlack(ts: string, sender: string, text: string, deleted: boolean, files: string[]) {
+    if (!this.changes || !this.validRoot(ts)) throw new Error("Slack changes disabled")
+    if (deleted) {
+      for (const id of files) await this.files?.remove(id)
+      await this.call("chat.delete", { channel: this.config.target.split("/")[1], ts })
+    } else await this.call("chat.update", { ...this.slackBody(sender, text), ts })
+  }
+  async publish(sender: string, text: string, root?: string) {
+    if (root && !this.validRoot(root)) throw new Error("Invalid remote thread")
+    if (this.config.provider !== "slack") return { root: await this.postIssue(this.text(sender, text), root) }
+    const body = this.slackBody(sender, text)
+    const result = await this.call("chat.postMessage", {
+      ...body,
+      thread_ts: root,
+      unfurl_links: false,
+      unfurl_media: false,
+    })
+    const posted = z.object({ channel: z.string(), ts: z.string().regex(/^\d+\.\d+$/) }).parse(result)
+    if (posted.channel !== body.channel) throw new Error("Unexpected Slack destination")
+    return { root: root ?? posted.ts, ts: posted.ts }
+  }
+  async post(sender: string, text: string, root?: string): Promise<string> {
+    return (await this.publish(sender, text, root)).root
+  }
+  private async postIssue(message: string, root?: string) {
+    const { provider, target } = this.config
     const title = message.split(/\r?\n/, 1)[0]?.slice(0, 128)
     if (provider === "github") {
       const url = "repos/" + target + "/issues"
@@ -237,12 +258,12 @@ export class Provider {
         })
         .parse(payload)
       if (body.type === "url_verification") return { status: 200, challenge: body.challenge }
-      const result = slackMessage.safeParse(body.event)
-      if (!result.success || body.type !== "event_callback") return ignored
-      const msg = result.data
-      if (body.team_id + "/" + msg.channel !== target || msg.user === self) return ignored
-      const root = msg.thread_ts ?? msg.ts
-      return incoming(msg.ts, root, root !== msg.ts, "Slack · " + msg.user, msg.text)
+      if (body.type !== "event_callback" || body.team_id !== target.split("/")[0]) return ignored
+      const msg = incomingSlack(body.event, target.split("/")[1] ?? "", self, this.changes, !!this.files)
+      if (!msg) return ignored
+      const delivery = incoming(msg.id, msg.root, msg.reply, "Slack · " + msg.user, msg.text)
+      if (delivery.event) delivery.event.slack = msg.slack
+      return delivery
     }
     if (provider === "github") {
       const result = githubEvent.safeParse(payload)

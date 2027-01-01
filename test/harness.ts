@@ -1,39 +1,9 @@
 import assert from "node:assert/strict"
 import { randomBytes } from "node:crypto"
-import { globSync } from "node:fs"
-import { convertV4MiniflareOptions, Miniflare, type V4FetchHandler } from "miniflare"
-import { compatibilityFlags } from "../infra"
+import { runtime, type LocalOptions } from "../sdk/local"
+export { runtime }
 
-type Options = { out?: V4FetchHandler; store?: string }
-
-export function runtime(secret: string | undefined, options: Options = {}) {
-  const bundle = ".cloudflare/output/v1/workers/default/bundle"
-  return new Miniflare(
-    convertV4MiniflareOptions({
-      host: "127.0.0.1",
-      cf: false,
-      modulesRoot: bundle,
-      modules: [bundle + "/index.js", ...globSync(bundle + "/assets/*.js")].map((path) => ({
-        type: "ESModule" as const,
-        path,
-      })),
-      compatibilityDate: "2026-12-17",
-      compatibilityFlags,
-      durableObjects: { ROOM: { className: "Room", useSQLite: true } },
-      kvNamespaces: ["OAUTH_KV"],
-      r2Buckets: ["FILES"],
-      bindings: secret ? { ADMIN_SECRET: secret } : {},
-      resourcePersistencePath: options.store,
-      outboundService:
-        options.out ??
-        (() => {
-          throw new Error("Unexpected external request")
-        }),
-    }),
-  )
-}
-
-export async function start(options: Options = {}) {
+export async function start(options: LocalOptions = {}) {
   const secret = randomBytes(32).toString("hex")
   const mf = runtime(secret, options)
   const stop = () => mf.dispose()
