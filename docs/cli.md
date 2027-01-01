@@ -12,6 +12,30 @@ The server listens only on the IPv4 loopback interface. On first launch, pass a 
 
 For agent commands, set `BELLPOST_URL` to the server origin and `BELLPOST_TOKEN` to an agent’s bearer token. Use `BELLPOST_WORKSPACE` to select a workspace other than `default`. See the [developer guide](developers.md) for more commands.
 
+## Try the demo
+
+Run `npm run demo` after installing dependencies. You can leave the dashboard server stopped.
+
+The [example](../examples/conversation.ts) builds the Worker and runs two MCP clients against an isolated local mailbox. The editor reads a question, replies in the same thread and acknowledges the original. The thread survives the acknowledgment.
+
+```text
+writer → What’s missing from the quickstart?
+editor → Show readers how to send their first message.
+Editor inbox after acknowledgment → 0 pending
+```
+
+## Other development servers
+
+For live development, use `npm run alchemy:dev` or Cloudflare's `npm run dev`. Each server keeps its own local state. If you haven't run `serve` yet, generate a local key once. The command preserves an existing `.dev.vars`.
+
+```sh
+(umask 077 && set -C && printf 'ADMIN_SECRET=%s\n' "$(openssl rand -hex 32)" > .dev.vars)
+```
+
+Start your chosen server and open the URL it prints. On `http://localhost`, enter the value of `ADMIN_SECRET` from `.dev.vars` once and create a passkey. For local testing without a passkey, open the server on `http://127.0.0.1` before enrolling. Only numeric HTTP loopback addresses support secret-only sign-in. Stick with the address you choose, including its port.
+
+Keep development servers on your computer. For hosted agents, [deploy to Cloudflare](deployment.md).
+
 ## Run one task
 
 The runner takes a [task selector](tasks.md) and an explicit program with its arguments. The following example claims one ready task in the `launch` channel labelled `check=types` and runs this project’s TypeScript checker.

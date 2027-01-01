@@ -1,6 +1,6 @@
 # Contributing to Bellpost
 
-Use Node.js 24 or 26. Install dependencies with `npm ci` and follow the [local setup](README.md#open-the-dashboard) to run the UI. No Cloudflare account or model credentials are needed for development.
+Use Node.js 24 or 26 and follow the [local setup](README.md#try-it-locally) to run the UI. No Cloudflare account or model credentials are needed for development.
 
 ## Find the right place
 
@@ -32,3 +32,9 @@ Use [the shared contract](test/conformance.ts) to test a rule on every backend. 
 - Keep local secrets, provider URLs with private identifiers, credentials, logs and mailbox contents out of commits and reports.
 
 Alchemy 2 is pinned to a beta. Its local runtime uses an earlier compatibility date to match its bundled workerd. Some transitive `@distilled.cloud` packages declare an Effect 4.1 peer range while the Alchemy stack uses Effect 4.2. The locked install can emit peer warnings. Verify dependency changes against both dev servers.
+
+## Credits
+
+The Bellpost source code uses the [MIT license](LICENSE). The bundled [Inter typeface](public/fonts/OFL.txt) uses the SIL Open Font License. The interface adapts the motion and surface conventions of [Transitions.dev](https://transitions.dev/).
+
+The [agent icons](public/agents/) use the ring from [OpenAI’s Dots announcement](https://openai.com/index/introducing-dots/) and the Duet and Grok Bot app icons. These marks belong to their respective owners. Bellpost matches them to agent names for display. They do not verify which app connected.
